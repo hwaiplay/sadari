@@ -54,9 +54,153 @@ import org.springframework.web.client.RestTemplate;
  * 2026-08-06        SeungHyeon.Kang    이미지 저장·정규화 검증 추가
  * 2026-08-26        HanWon.Jang         공용 HTTP 의존성 반영
  * 2026-08-26        HanWon.Jang         배경사진 화면용 파생본 생성·삭제 검증
+ * 2026-11-30        SeungHyeon.Kang    준비 이미지와 임시 토큰 롤백 검증
  */
 @ExtendWith(MockitoExtension.class)
 class FileServiceTest {
+
+    /**
+     * DB 연결 이전 저장소 준비와 쓰기 실패 후 물리 파일 정리 검증
+     *
+     * @author SeungHyeon.Kang
+     * @throws IOException 테스트 이미지 생성 및 파일 확인 실패
+     */
+    @Test
+    void preparedImageRollsBack() throws IOException {
+        // 실제 검증과 배경 축소를 수행할 PNG 이미지 구성
+        MockMultipartFile image = new MockMultipartFile("backgroundImage", "fixture.png", "image/png", createPngBytes(2000, 1000));
+        // DB 메타정보 없이 저장소 쓰기까지 완료하는 이미지 준비
+        FileService.PreparedImage prepared = fileService.getPreparedImage(image, Constant.FILE_TYPE_BACKGROUND, 31L, null);
+        // 준비 단계에서는 메타정보 등록이 없는지 확인
+        verifyNoInteractions(fileMapper);
+        // 트랜잭션 이전에 원본과 파생본의 저장소 쓰기가 완료됐는지 확인
+        try (Stream<Path> paths = Files.walk(uploadRootPath)) {
+            // 정상 저장 구간에서 저장소 I/O를 반복하지 않는 준비 결과 확인
+            assertEquals(2L, paths.filter(Files::isRegularFile).count());
+        }
+        // 신규 파일 번호를 반환하는 메타정보 등록 대역 설정
+        doAnswer(invocation -> {
+            // 실제 저장 경로를 가진 메타정보 확보
+            FileDto file = invocation.getArgument(0);
+            // 신규 키의 정상 생성 모의
+            file.setFileNumb(111L);
+            // 메타정보 등록 성공 반환
+            return 1;
+        }).when(fileMapper).setFile(any(FileDto.class));
+        // 실제 트랜잭션 종료 콜백을 관찰할 동기화 경계 시작
+        TransactionSynchronizationManager.initSynchronization();
+        // 콜백 상태는 테스트 종료 시 항상 해제
+        try {
+            // 준비된 원본과 파생본의 메타정보만 등록
+            fileService.setPreparedImage(prepared);
+            // 원본과 파생본이 실제로 생성됐는지 확인
+            try (Stream<Path> paths = Files.walk(uploadRootPath)) {
+                // 원본 및 화면용 파생본 두 파일 저장 확인
+                assertEquals(2L, paths.filter(Files::isRegularFile).count());
+            }
+
+            // 프로필 참조 변경 실패와 동일한 롤백 종료 상태 전달
+            for (TransactionSynchronization callback : TransactionSynchronizationManager.getSynchronizations()) {
+                // 실패한 신규 원본과 파생본 정리 실행
+                callback.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+            }
+
+            // 롤백된 이미지의 물리 파일 잔여 여부 확인
+            try (Stream<Path> paths = Files.walk(uploadRootPath)) {
+                // 원본과 파생본 모두 정리 확인
+                assertEquals(0L, paths.filter(Files::isRegularFile).count());
+            }
+
+        }
+
+        finally {
+            // 다른 테스트의 트랜잭션 경계와 분리
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
+    }
+
+    /**
+     * 이미지 준비 이후 재선택한 임시 원본을 이전 저장 요청이 제거하지 않는지 검증
+     *
+     * @author SeungHyeon.Kang
+     * @throws IOException 테스트 이미지 또는 임시 파일 생성 실패
+     */
+    @Test
+    void preparedDraftRechecks() throws IOException {
+        // 사용자 전용 경로에 저장할 정상 PNG 이미지 생성
+        MockMultipartFile image = new MockMultipartFile("imageFile", "fixture.png", "image/png", createPngBytes());
+        // 첫 임시 선택본 생성
+        ProfileImageDraftDto first = fileService.setProfileImageDraft(image, Constant.FILE_TYPE_PROFILE, 31L);
+        // 첫 토큰을 저장 요청의 메모리에 준비
+        FileService.PreparedImage prepared = fileService.getPreparedImage(null, Constant.FILE_TYPE_PROFILE, 31L, first.getDraftToken());
+        // 준비 이후 다른 탭이나 화면에서 새 이미지 선택
+        ProfileImageDraftDto next = fileService.setProfileImageDraft(image, Constant.FILE_TYPE_PROFILE, 31L);
+        // 제거된 이전 토큰은 준비된 바이트가 있어도 승격 금지
+        assertThrows(InvalidImageFileException.class, () -> fileService.setPreparedImage(prepared));
+        // 뒤늦은 이전 토큰 재시도도 새 선택본을 삭제하지 않는지 확인
+        assertThrows(InvalidImageFileException.class, () -> fileService.getPreparedImage(null, Constant.FILE_TYPE_PROFILE, 31L, first.getDraftToken()));
+        // 준비 및 거절 과정에서 DB 메타정보가 생성되지 않았는지 확인
+        verifyNoInteractions(fileMapper);
+        // 새 선택본의 사용자 전용 임시 원본 보존 확인
+        assertEquals(next.getDraftToken(), fileService.getProfileImageDraftList(31L).get(0).getDraftToken());
+        // 거절된 이전 요청의 미등록 원본만 정리
+        fileService.delPreparedImage(prepared);
+    }
+
+    /**
+     * 준비 이후 만료된 임시 토큰의 영구 저장 거절 검증
+     *
+     * @author SeungHyeon.Kang
+     * @throws IOException 테스트 이미지 또는 임시 원본 시간 변경 실패
+     */
+    @Test
+    void preparedDraftExpires() throws IOException {
+        // 사용자별 임시 원본 생성에 사용할 PNG 구성
+        MockMultipartFile image = new MockMultipartFile("imageFile", "fixture.png", "image/png", createPngBytes());
+        // 유효한 임시 선택본 생성
+        ProfileImageDraftDto draft = fileService.setProfileImageDraft(image, Constant.FILE_TYPE_PROFILE, 31L);
+        // 유효시간 내에 이미지 준비 완료
+        FileService.PreparedImage prepared = fileService.getPreparedImage(null, Constant.FILE_TYPE_PROFILE, 31L, draft.getDraftToken());
+        // 요청 준비 이후 임시 원본이 만료되는 상황 재현
+        try (Stream<Path> paths = Files.list(uploadRootPath.resolve("drafts/31/profile"))) {
+            // 토큰에 대응하는 정규화 원본만 선택
+            Path original = paths.filter(path -> path.getFileName().toString().contains(".original")).findFirst().orElseThrow();
+            // 대기 시간 없이 기존 30분 보존 정책의 만료 시점 적용
+            Files.setLastModifiedTime(original, java.nio.file.attribute.FileTime.from(java.time.Instant.now().minusSeconds(1860)));
+        }
+
+        // 준비된 메모리 바이트가 있어도 만료 정책 우회 금지
+        assertThrows(InvalidImageFileException.class, () -> fileService.setPreparedImage(prepared));
+        // 만료된 원본의 파일 메타정보 등록 미실행 확인
+        verifyNoInteractions(fileMapper);
+        // 만료로 거절된 요청의 미등록 원본 정리
+        fileService.delPreparedImage(prepared);
+    }
+
+    /**
+     * 메타정보 등록 이전 거절된 요청의 준비 파일 정리 검증
+     *
+     * @author SeungHyeon.Kang
+     * @throws IOException 테스트 이미지 및 저장소 확인 실패
+     */
+    @Test
+    void preparedImageIsDiscarded() throws IOException {
+        // 두 파일을 생성하는 배경사진 준비로 원본과 파생본 정리 검증
+        MockMultipartFile image = new MockMultipartFile("backgroundImage", "fixture.png", "image/png", createPngBytes());
+        // DB 연결 이전 원본과 파생본 저장소 쓰기 완료
+        FileService.PreparedImage prepared = fileService.getPreparedImage(image, Constant.FILE_TYPE_BACKGROUND, 31L, null);
+        // 사용자 재검증 거절과 같은 미등록 종료 경로 실행
+        fileService.delPreparedImage(prepared);
+        // 메타정보 생성 없이 두 저장 객체가 모두 제거됐는지 확인
+        verifyNoInteractions(fileMapper);
+        // 테스트 전용 저장소의 실제 파일 잔여 여부 확인
+        try (Stream<Path> paths = Files.walk(uploadRootPath)) {
+            // 접근할 수 없는 미등록 파일 잔여 방지
+            assertEquals(0L, paths.filter(Files::isRegularFile).count());
+        }
+
+    }
 
     // File 데이터 접근 객체
     @Mock

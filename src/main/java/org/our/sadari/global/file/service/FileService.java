@@ -28,6 +28,7 @@ import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 import lombok.RequiredArgsConstructor;
+import lombok.AccessLevel;
 import lombok.extern.slf4j.Slf4j;
 import org.our.sadari.global.common.constant.Constant;
 import org.our.sadari.global.common.util.StringUtil;
@@ -59,6 +60,7 @@ import org.springframework.web.multipart.MultipartFile;
  * 2026-08-26        SeungHyeon.Kang         공용 HTTP 클라이언트 적용
  * 2026-08-26        SeungHyeon.Kang         배경사진 화면용 파생본 생성·수명주기 관리
  * 2026-09-19        SeungHyeon.Kang         운영 로그 및 안전한 오류 진단
+ * 2026-11-30        SeungHyeon.Kang    이미지 준비와 프로필 저장 경계 분리
  */
 @Service
 @RequiredArgsConstructor
@@ -138,36 +140,207 @@ public class FileService {
      * @throws IOException 파일 저장 중 오류가 발생한 경우
      */
     public Long setUploadedImage(MultipartFile imageFile, String imageType, Long regiUser) throws IOException {
-        // 수정 화면에서 파일을 변경하지 않은 경우 기존 파일 번호를 유지해야 하므로 신규 파일 등록을 건너뜀
-        if (StringUtil.isEmpty(imageFile) || imageFile.isEmpty()) {
-            // 조회하거나 생성할 값이 없음을 반환
-            return null;
+        // 기존 호출자의 검증 및 롤백 계약을 준비와 저장 경로에 함께 적용
+        PreparedImage prepared = getPreparedImage(imageFile, imageType, regiUser, null);
+        // 메타정보 등록 실패 시에도 준비 파일 정리를 보장하는 경계
+        try {
+            // 기존 호출자의 트랜잭션에 메타정보 등록
+            return setPreparedImage(prepared);
         }
 
-        // validateImageType 검증으로 잘못된 요청이 업무 로직에 진입하지 않도록 차단
-        validateImageType(imageType);
+        // 트랜잭션으로 인계되지 않은 준비 객체의 요청 종료 정리
+        finally {
+            // 메타정보 등록 이전 실패에 한정한 준비 객체 정리
+            delPreparedImage(prepared);
+        }
 
-        // getOriginalFilename 조회로 후속 처리에 필요한 데이터를 가져옴
-        String originalName = normalizeOriginalName(imageFile.getOriginalFilename());
-        // 암호화 또는 전송에 사용할 바이트 배열로 변환
-        ValidatedImage validatedImage = validateAndNormalizeImage(imageFile.getBytes());
-        // 검증이 끝난 이미지 픽셀을 영구 저장하고 파일 번호를 반환
-        return setValidatedImage(validatedImage, originalName, imageType, regiUser);
     }
 
     /**
-     * 검증된 이미지 픽셀을 날짜별 영구 경로에 저장하고 파일 메타정보를 등록
+     * DB 연결 없이 정규화 이미지와 파생본을 저장소에 준비
      *
      * @author SeungHyeon.Kang
-     * @param validatedImage 서버 검증과 방향 보정을 마친 이미지
-     * @param originalName 메타정보에 기록할 원본 파일명
-     * @param imageType 프로필 또는 배경 이미지 구분값
-     * @param regiUser 파일을 등록한 회원 번호
-     * @return 파일 테이블에 생성된 파일 번호
+     * @param imageFile 직접 업로드 이미지
+     * @param imageType 프로필 또는 배경 이미지 구분
+     * @param userNumb 인증 사용자 번호
+     * @param draftToken 사용자 전용 임시 이미지 식별값
+     * @return 저장 단계에서만 사용할 준비 이미지 또는 변경 없음
+     * @throws IOException 임시 원본 또는 업로드 바이트 읽기 실패
+     */
+    public PreparedImage getPreparedImage(MultipartFile imageFile, String imageType, Long userNumb
+                                           , String draftToken) throws IOException {
+        // 임시 선택본이 있으면 기존 API와 동일하게 직접 업로드보다 우선 적용
+        boolean draft = !StringUtil.isEmpty(draftToken);
+        // 이미지 변경이 없는 요청은 형식 검증과 준비 작업 생략
+        if (!draft && (StringUtil.isEmpty(imageFile) || imageFile.isEmpty())) {
+            // 기존 사용자 파일 참조 유지
+            return null;
+        }
+
+        // 클라이언트가 선택할 수 없는 저장소 유형 경계 검증
+        validateImageType(imageType);
+        // 사용자 소유 경로가 없는 이미지 준비 차단
+        if (StringUtil.isEmpty(userNumb)) {
+            throw new InvalidImageFileException("Image owner is required.");
+        }
+
+        Path draftDirectory = null;
+        ValidatedImage image;
+        String originalName;
+        // 이미 정규화된 임시 원본은 사용자 전용 경로와 만료를 확인한 뒤 재사용
+        if (draft) {
+            // UUID 형식이 아닌 파일 경로 입력 차단
+            validateDraftToken(draftToken);
+            // 인증 사용자와 이미지 유형에 종속된 비공개 경로 결정
+            draftDirectory = getProfileDraftDir(userNumb, imageType);
+            // 다른 선택본과 섞이지 않는 토큰별 원본 확인
+            Path originalPath = findDraftPath(draftDirectory, draftToken, DRAFT_ORIGINAL_MARKER);
+            // 만료되거나 재선택으로 제거된 토큰만 정리하여 새 선택본 보존
+            if (StringUtil.isEmpty(originalPath) || isExpiredDraft(originalPath)) {
+                // 같은 사용자의 다른 임시 선택본은 정리 대상에서 제외
+                delDraftTokenFiles(draftDirectory, draftToken);
+                throw new InvalidImageFileException("Profile image draft expired.");
+            }
+
+            // 서버가 정규화한 임시 원본을 현재 요청의 메모리에만 유지
+            byte[] imageBytes = Files.readAllBytes(originalPath);
+            // 저장 시 사용할 실제 파일 시그니처 확인
+            ImageFormat format = detectImageFormat(imageBytes);
+            // 손상된 임시 파일의 영구 저장 차단
+            if (StringUtil.isEmpty(format)) {
+                throw new InvalidImageFileException("Profile image draft format is invalid.");
+            }
+
+            // 정규화된 임시 파일의 픽셀 바이트 구성
+            image = new ValidatedImage(imageBytes, format.mimeType(), format.extension());
+            // 사용자 경로와 원본 파일명을 영구 파일명에 노출하지 않는 표시명
+            originalName = "profile-image" + image.extension();
+        }
+
+        else {
+            // 해상도 및 시그니처 검증과 방향 보정 및 재인코딩을 잠금 이전에 완료
+            image = validateAndNormalizeImage(imageFile.getBytes());
+            // 파일 메타정보에 기록할 원본 이름만 정규화
+            originalName = normalizeOriginalName(imageFile.getOriginalFilename());
+        }
+
+        // 배경사진 파생본의 디코딩과 축소도 DB 잠금 구간에서 제외
+        ValidatedImage display = Constant.FILE_TYPE_BACKGROUND.equals(imageType)
+                ? createPreviewImage(image, BACKGROUND_DISPLAY_MAX_EDGE) : null;
+        // 저장소 I/O까지 사용자 행 잠금 이전에 완료
+        return getStoredImage(image, display, originalName, imageType, userNumb, draftDirectory, draftToken);
+    }
+
+    /**
+     * 준비된 이미지의 만료를 재검사하고 기존 트랜잭션에 파일 메타정보 등록
+     *
+     * @author SeungHyeon.Kang
+     * @param prepared 서버가 준비한 요청 범위 이미지
+     * @return 영구 파일 번호 또는 변경 없음
+     * @throws IOException 메타정보 저장 실패 또는 중복 등록
+     */
+    public Long setPreparedImage(PreparedImage prepared) throws IOException {
+        // 이미지 변경이 없는 요청의 기존 파일 참조 유지
+        if (StringUtil.isEmpty(prepared)) {
+            // 신규 파일 없음
+            return null;
+        }
+
+        // 준비 중 재선택 또는 만료된 임시 토큰의 뒤늦은 저장 차단
+        if (!StringUtil.isEmpty(prepared.draftDirectory)) {
+            // 준비한 토큰의 현재 존재 여부 재확인
+            Path original = findDraftPath(prepared.draftDirectory, prepared.draftToken, DRAFT_ORIGINAL_MARKER);
+            // 재선택과 만료 이후에는 메모리의 이전 원본도 승격 금지
+            if (StringUtil.isEmpty(original) || isExpiredDraft(original)) {
+                throw new InvalidImageFileException("Profile image draft expired.");
+            }
+
+        }
+
+        // 한 요청의 준비 결과를 여러 번 등록하는 호출 오류 차단
+        if (prepared.registered) {
+            throw new IOException("Prepared image already registered.");
+        }
+
+        // 물리 파일 쓰기 없이 메타정보만 현재 트랜잭션에 등록
+        int insertCnt = fileMapper.setFile(prepared.metadata);
+        // 생성 키 누락 또는 등록 실패 시 호출자의 종료 단계에서 준비 파일 정리
+        if (insertCnt != 1 || StringUtil.isEmpty(prepared.metadata.getFileNumb())) {
+            throw new IOException("File metadata could not be saved.");
+        }
+
+        // 등록 이후 실패는 DB 롤백 콜백에서 물리 파일까지 보상
+        registerRollbackCleanup(prepared.objectKeys);
+        prepared.registered = true;
+        // 프로필 참조 변경이 실제로 커밋된 경우에만 해당 임시 토큰 정리
+        if (!StringUtil.isEmpty(prepared.draftDirectory)) {
+            // 재시도에 필요한 임시 원본은 롤백 시 보존
+            setDraftCleanupOnCommit(prepared.draftDirectory, prepared.draftToken);
+        }
+
+        // 트랜잭션에서 생성한 신규 파일 번호 반환
+        return prepared.metadata.getFileNumb();
+    }
+
+    /**
+     * 메타정보로 인계되지 않은 요청 범위의 준비 이미지 정리
+     *
+     * @author SeungHyeon.Kang
+     * @param prepared 서버가 준비한 이미지 또는 변경 없음
+     */
+    public void delPreparedImage(PreparedImage prepared) {
+        // 커밋 또는 롤백 처리가 소유한 파일은 요청 종료 정리에서 제외
+        if (StringUtil.isEmpty(prepared) || prepared.registered) {
+            // 신규 정리 대상 없이 종료
+            return;
+        }
+
+        // 거절 또는 중간 준비 실패로 참조되지 않은 UUID 객체만 제거
+        delStoredFiles(prepared.objectKeys, null);
+    }
+
+    /**
+     * fileName       : PreparedImage
+     * author         : SeungHyeon.Kang
+     * date           : 2026-11-30
+     * description    : 외부에서 생성하거나 변경할 수 없는 요청 범위 이미지 준비 결과
+     * ===========================================================
+     * DATE              AUTHOR             NOTE
+     * -----------------------------------------------------------
+     * 2026-11-30        SeungHyeon.Kang    저장 이전 이미지 준비 결과 추가
+     */
+    @RequiredArgsConstructor(access = AccessLevel.PRIVATE)
+    public static final class PreparedImage {
+
+        // 저장소 쓰기가 완료된 이미지의 등록용 메타정보
+        private final FileDto metadata;
+        // 실패 시 함께 제거할 원본과 화면용 파생 객체
+        private final List<String> objectKeys;
+        // 사용자 전용 임시 저장 경로
+        private final Path draftDirectory;
+        // 커밋 후 정리할 임시 선택 토큰
+        private final String draftToken;
+        // 메타정보 등록 이후 트랜잭션 종료 콜백으로 정리 책임 인계 여부
+        private boolean registered;
+    }
+
+    /**
+     * 검증된 픽셀과 파생본의 저장소 쓰기 완료 및 미등록 메타정보 구성
+     *
+     * @author SeungHyeon.Kang
+     * @param validatedImage 정규화된 원본
+     * @param display 배경사진 화면용 파생본
+     * @param originalName 정규화한 원본 파일명
+     * @param imageType 이미지 구분
+     * @param regiUser 인증 사용자 번호
+     * @param draftDirectory 사용자 전용 임시 경로
+     * @param draftToken 커밋 이후 정리할 임시 토큰
+     * @return 저장소 쓰기가 완료된 준비 이미지
      * @throws IOException 파일 저장 중 오류가 발생한 경우
      */
-    private Long setValidatedImage(ValidatedImage validatedImage, String originalName, String imageType
-                                  , Long regiUser) throws IOException {
+    private PreparedImage getStoredImage(ValidatedImage validatedImage, ValidatedImage display, String originalName
+                                        , String imageType, Long regiUser, Path draftDirectory
+                                        , String draftToken) throws IOException {
         // 검증된 이미지 형식에 대응하는 파일 확장자를 결정
         String storedName = createStoredFileName(validatedImage.extension());
         // 업로드 날짜를 저장 경로와 접근 경로에 동일하게 적용
@@ -175,9 +348,8 @@ public class FileService {
 
         // 이미지 유형과 업로드 날짜에 맞는 저장 경로를 조회
         String objectKey = getObjectKey(imageType, uploadDate, storedName);
-        // 파일 저장에 필요한 디렉터리를 생성
-        // 기준 경로와 하위 경로를 결합
-        boolean fileMetadataSaved = false;
+        // 저장소 쓰기 중 일부 실패 시 생성 객체 정리 여부
+        boolean storagePrepared = false;
         // 배경사진이면 원본과 함께 정리할 화면용 파생 객체 키를 계산
         String displayObjectKey = getBgDisplayKey(objectKey);
 
@@ -191,10 +363,8 @@ public class FileService {
 
             // 신규 배경사진은 최초 화면 요청부터 작은 파생본을 사용할 수 있도록 업로드 시점에 미리 생성
             if (!StringUtil.isEmpty(displayObjectKey)) {
-                // 원본 비율을 유지하며 일반 화면의 최대 표시 규격으로 축소
-                ValidatedImage displayImage = createPreviewImage(validatedImage, BACKGROUND_DISPLAY_MAX_EDGE);
                 // 파생본 저장 실패가 원본 이미지 등록을 막지 않도록 교체 가능한 캐시로 저장
-                setBgDisplayFile(displayObjectKey, displayImage);
+                setBgDisplayFile(displayObjectKey, display);
             }
 
             // 업로드 파일의 저장 정보를 담을 객체를 생성
@@ -211,29 +381,17 @@ public class FileService {
             fileDto.setMimeType(validatedImage.mimeType());
             // RegiUser 업무 값을 fileDto DTO에 설정
             fileDto.setRegiUser(regiUser);
-            // File 업무 값을 fileMapper DTO에 설정
-            int insertCnt = fileMapper.setFile(fileDto);
-
-            // fileDto.getFileNumb( 값이 비어 있을 때 후속 참조를 차단하기 위한 분기
-            if (insertCnt != 1 || StringUtil.isEmpty(fileDto.getFileNumb())) {
-
-                throw new IOException("File metadata could not be saved.");
-            }
-
-            /*
-             * 뒤에서 사용자 프로필 UPDATE가 실패하면 DB 메타정보는 트랜잭션으로 롤백되지만 실제 파일은 자동 복구되지 않음
-             * 현재 트랜잭션의 최종 상태를 확인해 롤백 시 물리 파일까지 함께 제거하도록 정리 작업을 예약
-             */
-            registerRollbackCleanup(getRelatedKeys(objectKey));
-            fileMetadataSaved = true;
-            // 사용자가 업로드한 이미지 파일을 프로젝트 내부 저장소에 저장하고 파일 번호를 반환한 결과를 반환
-            return fileDto.getFileNumb();
+            // 메타정보 등록 이전에는 호출 요청이 준비 파일의 정리 책임 보유
+            PreparedImage prepared = new PreparedImage(fileDto, getRelatedKeys(objectKey), draftDirectory, draftToken);
+            storagePrepared = true;
+            // 이미지 바이트를 보관하지 않는 요청 범위 핸들 반환
+            return prepared;
         }
 
         // 성공 여부와 관계없이 반드시 자원을 정리하기 위한 블록
         finally {
             // DB 메타정보 저장 전에 실패한 파일을 남기면 접근되지 않는 파일이 누적되므로 즉시 정리
-            if (!fileMetadataSaved) {
+            if (!storagePrepared) {
                 // 메타정보 등록에 실패한 원본과 화면용 파생 객체를 함께 삭제
                 delStoredFiles(getRelatedKeys(objectKey), null);
             }
@@ -434,41 +592,20 @@ public class FileService {
      * @throws IOException 파일 저장 중 오류가 발생한 경우
      */
     public Long setUploadedImageDraft(String draftToken, String imageType, Long userNumb) throws IOException {
-        // 이미지가 변경되지 않은 저장 요청은 기존 파일 번호를 유지
-        if (StringUtil.isEmpty(draftToken)) {
-            return null;
+        // 기존 임시 이미지 승격 호출도 동일한 만료 재검사와 커밋 후 정리 경계 사용
+        PreparedImage prepared = getPreparedImage(null, imageType, userNumb, draftToken);
+        // 메타정보 등록 실패 시에도 준비 파일 정리를 보장하는 경계
+        try {
+            // 기존 호출자의 트랜잭션에 메타정보 등록
+            return setPreparedImage(prepared);
         }
 
-        // 사용자와 이미지 유형 및 UUID 식별값을 모두 검증
-        validateImageType(imageType);
-        validateDraftToken(draftToken);
-        Path draftDirectory = getProfileDraftDir(userNumb, imageType);
-        Path originalPath = findDraftPath(draftDirectory, draftToken, DRAFT_ORIGINAL_MARKER);
-
-        // 사용자 전용 경로에 없거나 보존 시간이 지난 임시 이미지는 저장에 사용하지 않음
-        if (StringUtil.isEmpty(originalPath) || isExpiredDraft(originalPath)) {
-            delProfileImageDraft(userNumb, imageType);
-            throw new InvalidImageFileException("Profile image draft expired.");
+        // 트랜잭션으로 인계되지 않은 준비 객체의 요청 종료 정리
+        finally {
+            // 승격 실패로 참조되지 않은 준비 객체 정리
+            delPreparedImage(prepared);
         }
 
-        // 비공개 임시 원본의 실제 시그니처로 최종 저장 형식을 다시 확인
-        byte[] imageBytes = Files.readAllBytes(originalPath);
-        ImageFormat imageFormat = detectImageFormat(imageBytes);
-        if (StringUtil.isEmpty(imageFormat)) {
-            throw new InvalidImageFileException("Profile image draft format is invalid.");
-        }
-
-        ValidatedImage validatedImage = new ValidatedImage(
-                imageBytes,
-                imageFormat.mimeType(),
-                imageFormat.extension()
-        );
-        // 날짜별 영구 저장과 DB 메타정보 등록을 완료
-        Long fileNumb = setValidatedImage(validatedImage, "profile-image" + validatedImage.extension(), imageType, userNumb);
-        // 사용자 프로필 UPDATE까지 커밋된 경우에만 재시도를 위한 임시 원본을 제거
-        setDraftCleanupOnCommit(draftDirectory, draftToken);
-        // 승격된 영구 파일 번호를 반환
-        return fileNumb;
     }
 
     /**

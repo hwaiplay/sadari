@@ -67,9 +67,33 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * 2026-09-14        HanWon.Jang        개인 알림의 차단 동시 실행 잠금 검증
  * 2026-09-15        HanWon.Jang        개인 알림 내부 발신자 저장 검증
  * 2026-11-23        SeungHyeon.Kang    커밋 후 푸시 동기 대기 검증
+ * 2026-11-30        SeungHyeon.Kang    알림 페이지 오프셋 범위 검증
  */
 @ExtendWith(MockitoExtension.class)
 class AlimServiceImplTest {
+
+    /**
+     * 큰 페이지 번호도 음수 오프셋 없이 다음 페이지 확인용 한 건만 추가 조회하는지 검증
+     *
+     * @author SeungHyeon.Kang
+     */
+    @Test
+    void getAlimUsesLongOffset() {
+        // 실제 Mapper에 전달할 페이지 경계를 캡처할 객체 생성
+        org.mockito.ArgumentCaptor<AlimDto.AlimListReqDto> captured = org.mockito.ArgumentCaptor.forClass(AlimDto.AlimListReqDto.class);
+        // 큰 페이지에서도 빈 목록 응답을 정상 처리
+        when(alimMapper.getMyAlimList(any())).thenReturn(List.of());
+        // 정수 최대 페이지 조회 요청
+        ResultData result = alimService.getMyAlimList(31L, Integer.MAX_VALUE);
+        // 입력 오프셋과 조회 상한 캡처
+        verify(alimMapper).getMyAlimList(captured.capture());
+        // 곱셈 전에 long 변환이 적용됐는지 확인
+        assertEquals(21_474_836_460L, captured.getValue().getPageOffset());
+        // 페이지 10건과 다음 페이지 확인용 한 건만 조회
+        assertEquals(11, captured.getValue().getPageLimit());
+        // 빈 큰 페이지도 기존 성공 응답 계약 유지
+        assertEquals(200, result.getCode());
+    }
 
     /**
      * 커밋 후 비동기 푸시가 대기해도 요청과 JDBC 연결이 반환되고 포화 시 알림 저장이 유지되는지 검증

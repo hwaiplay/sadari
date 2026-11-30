@@ -126,6 +126,7 @@
     <select id="getUserFileForUpdate" parameterType="long" resultType="org.our.sadari.user.dto.UserDto">
         SELECT /* getUserFileForUpdate */
                U.USER_NUMB
+             , U.USER_STAT
              , U.PROF_NUMB
              , U.BGIM_NUMB
           FROM TM_USERXM U

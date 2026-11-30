@@ -89,6 +89,12 @@
                   , P.REGI_DATE DESC, P.REPL_NUMB DESC LIMIT #{pageOffset}, #{pageLimit}
         ), LIKE_COUNT AS (
              SELECT L.TAGT_NUMB, COUNT(*) AS LIKE_CNT FROM TB_LIKEXX L
+               JOIN TB_REPLXX CANDIDATE
+                 ON CANDIDATE.REPL_NUMB = L.TAGT_NUMB
+                AND CANDIDATE.TAGT_TYPE = #{tagtType}
+                AND CANDIDATE.TAGT_NUMB = #{tagtNumb}
+               JOIN PARENTPAGE PAGE
+                 ON PAGE.REPL_NUMB = COALESCE(CANDIDATE.UPER_NUMB, CANDIDATE.REPL_NUMB)
                JOIN TM_USERXM U ON U.USER_NUMB = L.USER_NUMB AND U.USER_STAT = #{userStatActive}
               WHERE L.TAGT_TYPE = #{likeTargetReply}
                 AND NOT EXISTS (

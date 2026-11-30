@@ -33,8 +33,29 @@ import org.springframework.context.i18n.LocaleContextHolder;
  * -----------------------------------------------------------
  * 2026-10-12        SeungHyeon.Kang        최초 생성
  * 2026-11-23        SeungHyeon.Kang    일괄 초대 검증 SQL 바인딩 검증
+ * 2026-11-30        SeungHyeon.Kang    모임장 전용 신청 건수 응답 검증
  */
 class ReadingClubMapperTest {
+
+    /**
+     * 승인 대기 건수가 없는 다른 조회와 일반 모임원 응답에 전용 필드가 노출되지 않는지 검증
+     *
+     * @author SeungHyeon.Kang
+     * @throws IOException 실제 응답 JSON 직렬화 실패
+     */
+    @Test
+    void pendingCountIsOptional() throws IOException {
+        // 실제 Jackson 응답 설정으로 전용 필드 존재 여부 검증
+        ObjectMapper mapper = new ObjectMapper();
+        // 일반 모임원의 기본 응답 생성
+        ReadingClubDto.ClubViewDto member = new ReadingClubDto.ClubViewDto();
+        // 건수가 없는 다른 조회에는 새 필드 미노출
+        assertFalse(mapper.readTree(mapper.writeValueAsString(member)).has("pendingApplicationCnt"));
+        // 모임장에게는 신청이 없어도 명시적인 0건 제공
+        member.setPendingApplicationCnt(0);
+        // 건수 0을 빈 값으로 생략하지 않는지 확인
+        assertEquals(0, mapper.readTree(mapper.writeValueAsString(member)).get("pendingApplicationCnt").asInt());
+    }
 
     /**
      * 실제 Mapper 파라미터와 단일·복수·빈 식별값의 일괄 검증 SQL 바인딩 일치 여부 검증

@@ -22,6 +22,7 @@ import lombok.Data;
  * 2026-08-27        SeungHyeon.Kang    동적 알림 이동 대상 필드와 응답 DTO 추가
  * 2026-09-10        HanWon.Jang        채팅 열람과 알림 읽음 동기화
  * 2026-09-15        HanWon.Jang        개인 알림 내부 발신자 식별값 추가
+ * 2026-11-30        SeungHyeon.Kang    알림 목록 조회 범위 단순화
  */
 @Schema(description = "알림 API 요청과 응답 DTO 컨테이너", hidden = true)
 public class AlimDto {
@@ -211,11 +212,11 @@ public class AlimDto {
         @Schema(description = "페이지 크기", example = "20")
         private int pageSize;
 
-        @Schema(description = "시작 행", example = "1")
-        private int startRow;
+        @Schema(description = "건너뛸 알림 수", hidden = true)
+        private long pageOffset;
 
-        @Schema(description = "종료 행", example = "21")
-        private int endRow;
+        @Schema(description = "다음 페이지 확인용 한 건을 포함한 조회 수", hidden = true)
+        private int pageLimit;
     }
 
     /**

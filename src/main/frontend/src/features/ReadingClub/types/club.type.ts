@@ -8,9 +8,10 @@
  * -----------------------------------------------------------
  * 2026-09-01        Hanwon.Jang    최초 생성
  * 2026-09-04        SeungHyeon.Kang    모집·채팅·퇴장 타입 추가
+ * 2026-11-30        SeungHyeon.Kang    모임장 승인 대기 건수 추가
  */
-import {PageData} from "@/app/api/resultData.ts";
-import {PublicReportType} from "@/features/Book/types/book.type.ts";
+import type {PageData} from "@/app/api/resultData.ts";
+import type {PublicReportType} from "@/features/Book/types/book.type.ts";
 
 // 모임 도서 추천
 export type ClubBookRecommendation = {
@@ -62,6 +63,8 @@ export type ReadingClub = {
   invitedCnt: number;
   membStat?: "INVITED" | "ACTIVE" | "EXITED";
   membRole?: "OWNER" | "MEMBER";
+  // 내 모임 목록에서 현재 모임장에게만 제공하는 활성 회원 신청 수
+  pendingApplicationCnt?: number;
   joinStat?: "PENDING" | "REJECTED";
   matchCnt?: number;
   currentRondNumb?: number;

@@ -28,9 +28,13 @@ import org.our.sadari.user.dto.UserSettingDto;
 import org.our.sadari.user.mapper.UserMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
@@ -53,6 +57,7 @@ import org.springframework.web.multipart.MultipartFile;
  * 2026-09-05        Codex               사용자 언어 설정 추가
  * 2026-09-16        HanWon.Jang         이미지 저장 실패 로그 보강
  * 2026-09-19        SeungHyeon.Kang         운영 로그 및 안전한 오류 진단
+ * 2026-11-30        SeungHyeon.Kang    프로필 이미지 준비와 쓰기 트랜잭션 분리
  */
 @Service
 @RequiredArgsConstructor
@@ -74,6 +79,8 @@ public class UserServiceImpl implements UserService {
     private final BadWordDetectionService badWordDetectionService;
     // TokenRedis 업무 처리 서비스
     private final TokenRedisService tokenRedisService;
+    // 이미지 준비가 끝난 이후에만 시작할 프로필 쓰기 트랜잭션
+    private final PlatformTransactionManager transactionManager;
 
     /** 로그인 사용자의 알림과 공개 범위 설정을 조회 */
     @Override
@@ -317,13 +324,19 @@ public class UserServiceImpl implements UserService {
      * @return 수정 후 최신 프로필 조회 결과
      */
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ResultData uptMe(Long userNumb, UserDto userDto, MultipartFile profileImage
                           , MultipartFile backgroundImage) {
         // userNumb 값이 비어 있을 때 후속 참조를 차단하기 위한 분기
         if (StringUtil.isEmpty(userNumb)) {
             // "인증에 실패했어요.\n다시 로그인 해주세요."
             return ResultData.fail(ResultEnum.AUTH_FAIL);
+        }
+
+        // 직접 호출에서도 필수 수정 DTO가 없는 경우 이미지 준비 차단
+        if (StringUtil.isEmpty(userDto)) {
+            // "요청값이 올바르지 않아요."
+            return ResultData.fail(ResultEnum.COMMON_INVALID_REQUEST);
         }
 
         // UserNumb 업무 값을 userDto DTO에 설정
@@ -342,32 +355,27 @@ public class UserServiceImpl implements UserService {
             return validationResult.get();
         }
 
-        // 동시에 들어온 프로필 수정이 서로의 신규 파일을 고아 파일로 만들지 않도록 현재 사용자 행을 잠금 조회
-        UserDto currentUser = userMapper.getUserFileForUpdate(userNumb);
-
-        // 인증 사용자 행이 사라진 경우 파일을 새로 만들지 않고 인증 실패로 종료
-        if (StringUtil.isEmpty(currentUser)) {
-            // "인증에 실패했어요.\n다시 로그인 해주세요."
-            return ResultData.fail(ResultEnum.AUTH_FAIL);
-        }
-
-        // 외부 연동이나 데이터 변환 실패를 예외 흐름으로 분리하기 위한 블록
+        // 두 번째 이미지 준비 실패 시에도 첫 준비 객체를 정리할 요청 범위 참조
+        FileService.PreparedImage preparedProfile = null;
+        FileService.PreparedImage preparedBackground = null;
+        // 디코딩과 저장소 업로드 중에는 DB 연결과 사용자 잠금 미보유
         try {
-            // ProfNumb 업무 값을 userDto DTO에 설정
-            userDto.setProfNumb(!StringUtil.isEmpty(userDto.getProfileImageDraftToken())
-                    ? fileService.setUploadedImageDraft(userDto.getProfileImageDraftToken(), Constant.FILE_TYPE_PROFILE, userNumb)
-                    : fileService.setUploadedImage(profileImage, Constant.FILE_TYPE_PROFILE, userNumb));          //새로운 프로필 사진 존재시 파일 저장
-            // BgimNumb 업무 값을 userDto DTO에 설정
-            userDto.setBgimNumb(!StringUtil.isEmpty(userDto.getBackgroundImageDraftToken())
-                    ? fileService.setUploadedImageDraft(userDto.getBackgroundImageDraftToken(), Constant.FILE_TYPE_BACKGROUND, userNumb)
-                    : fileService.setUploadedImage(backgroundImage, Constant.FILE_TYPE_BACKGROUND, userNumb));    //새로운 배경 사진 존재시 파일 저장
+            // 프로필 정규화와 저장소 쓰기를 트랜잭션 시작 전에 완료
+            preparedProfile = fileService.getPreparedImage(profileImage, Constant.FILE_TYPE_PROFILE, userNumb, userDto.getProfileImageDraftToken());
+            // 배경 축소와 저장소 쓰기까지 완료하며 DB 메타정보는 미등록
+            preparedBackground = fileService.getPreparedImage(backgroundImage, Constant.FILE_TYPE_BACKGROUND, userNumb, userDto.getBackgroundImageDraftToken());
+            // 트랜잭션 콜백에서 사용할 준비 결과 고정
+            FileService.PreparedImage profile = preparedProfile;
+            FileService.PreparedImage background = preparedBackground;
+            // 파일 참조 갱신과 기존 파일 정리는 하나의 짧은 쓰기 트랜잭션에 유지
+            TransactionTemplate write = new TransactionTemplate(transactionManager);
+            // 준비 중 변경된 사용자와 닉네임을 잠금 이후 재검증
+            return write.execute(status -> uptPreparedProfile(userNumb, userDto, profile, background, status));
 
         }
 
         // 예외 발생 시 기본값 보정 또는 공통 실패 흐름으로 전환
         catch (InvalidImageFileException e) {
-            // 앞에서 다른 이미지가 저장되었을 수 있으므로 파일 메타정보와 물리 파일 정리가 실행되게 전체 수정을 롤백
-            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             // "JPG 또는 PNG 형식의 10MB 이하 이미지 파일만 업로드할 수 있어요."
             return ResultData.fail(ResultEnum.COMMON_IMAGE_INVALID);
         }
@@ -376,8 +384,67 @@ public class UserServiceImpl implements UserService {
         catch (IOException e) {
             // 외부 파일 저장소 장애의 서버 진단 로그
             log.error("Profile image storage failed. userNumb={} failure={}", userNumb, LogSafe.getFailure(e));
-            // Redis 갱신 실패 시 현재 프로필 수정 트랜잭션을 롤백 상태로 전환
-            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            // "수정에 실패했어요.\n다시 시도해주세요."
+            return ResultData.fail(ResultEnum.COMMON_UPDATE_REJECTED);
+        }
+
+        // 성공·거절·예외 경로에서 미등록 준비 객체의 정리 보장
+        finally {
+            // 준비 실패 또는 계정·닉네임 재검증 거절 시 미등록 객체를 트랜잭션 종료 후 정리
+            fileService.delPreparedImage(preparedProfile);
+            // 두 번째 이미지도 등록되지 않은 경우에만 개별 정리
+            fileService.delPreparedImage(preparedBackground);
+        }
+
+    }
+
+    /**
+     * 준비된 이미지의 메타정보와 사용자 참조를 같은 쓰기 트랜잭션에 반영
+     *
+     * @author SeungHyeon.Kang
+     * @param userNumb 인증 사용자 번호
+     * @param userDto 검증된 프로필 수정값
+     * @param profile 준비된 프로필 이미지
+     * @param background 준비된 배경 이미지
+     * @param status 현재 프로필 쓰기 트랜잭션 상태
+     * @return 수정한 프로필 또는 실패 응답
+     */
+    private ResultData uptPreparedProfile(Long userNumb, UserDto userDto, FileService.PreparedImage profile
+                                          , FileService.PreparedImage background, TransactionStatus status) {
+        // 동일 사용자의 파일 교체를 직렬화하여 기존 참조와 신규 파일의 경합 방지
+        UserDto currentUser = userMapper.getUserFileForUpdate(userNumb);
+        // 준비 중 탈퇴하거나 삭제된 사용자의 이미지 저장 차단
+        if (StringUtil.isEmpty(currentUser) || !Constant.USER_STAT_ACTIVE.equals(currentUser.getUserStat())) {
+            // "인증에 실패했어요.\n다시 로그인 해주세요."
+            return ResultData.fail(ResultEnum.AUTH_FAIL);
+        }
+
+        // 이미지 준비 중 다른 사용자가 사용한 닉네임의 뒤늦은 저장 방지
+        if (userMapper.getUserNickDuplicateCnt(userDto) > 0) {
+            // "이미 사용 중인 닉네임이에요."
+            return ResultData.fail(ResultEnum.USER_NICK_DUPLICATED);
+        }
+
+        // 메타정보 실패는 현재 트랜잭션 및 등록된 물리 파일 정리로 복구
+        try {
+            // 저장소 I/O 없이 준비된 프로필 메타정보 등록
+            userDto.setProfNumb(fileService.setPreparedImage(profile));
+            // 저장소 I/O 없이 준비된 배경 메타정보 등록
+            userDto.setBgimNumb(fileService.setPreparedImage(background));
+        }
+
+        catch (InvalidImageFileException e) {
+            // 재선택 또는 만료된 임시 토큰이면 앞서 저장한 파일도 롤백
+            status.setRollbackOnly();
+            // "JPG 또는 PNG 형식의 10MB 이하 이미지 파일만 업로드할 수 있어요."
+            return ResultData.fail(ResultEnum.COMMON_IMAGE_INVALID);
+        }
+
+        catch (IOException e) {
+            // 원본 경로나 사용자 입력 없이 저장 실패 진단
+            log.error("Profile image storage failed. failure={}", LogSafe.getFailure(e));
+            // 파일 메타정보와 신규 물리 파일을 함께 정리
+            status.setRollbackOnly();
             // "수정에 실패했어요.\n다시 시도해주세요."
             return ResultData.fail(ResultEnum.COMMON_UPDATE_REJECTED);
         }
@@ -394,7 +461,7 @@ public class UserServiceImpl implements UserService {
         // 요청값이 업무에서 허용한 범위와 상태를 만족하는지 구분
         if (updateCnt == 0) {
             // 사용자 UPDATE가 반영되지 않았다면 같은 요청에서 먼저 저장한 이미지도 유지하지 않음
-            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            status.setRollbackOnly();
             // "수정에 실패했어요.\n다시 시도해주세요."
             return ResultData.fail(ResultEnum.COMMON_UPDATE_REJECTED);
         }

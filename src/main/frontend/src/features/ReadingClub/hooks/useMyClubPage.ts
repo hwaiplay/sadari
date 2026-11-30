@@ -4,7 +4,6 @@ import { message } from "@/app/messages/message.ts";
 import {
   acceptClubInvitationApi,
   declineClubInvitationApi,
-  getClubApplicationListApi,
   getClubInvitationListApi,
   getMyClubListApi,
   type ClubInvitation,
@@ -46,20 +45,19 @@ const hasPendingSummary = (
 };
 
 /**
- * 모임장인 모임 한 곳의 승인 대기 가입 신청 건수를 조회
+ * 내 모임 응답의 모임장 전용 승인 대기 건수를 상단 요약으로 변환
  *
- * @author HanWon.Jang
- * @param club 가입 신청을 확인할 모임
+ * @author SeungHyeon.Kang
+ * @param club 서버가 현재 권한으로 조회한 모임
  * @return 승인 대기 신청이 있는 모임 요약 또는 빈 값
- * @throws 가입 신청 조회에 실패하면 발생
  */
-const getPendingApplications = async (
+const getPendingApplications = (
   club: ReadingClub,
-): Promise<PendingClubApplications | null> => {
-  // 모임장 권한이 확인된 모임의 기존 가입 신청 목록을 조회
-  const applications = await getClubApplicationListApi(club.clubNumb);
+): PendingClubApplications | null => {
+  // 서버가 현재 모임장에게만 제공한 건수로 상세 답변 재조회 제외
+  const applicationCnt = club.pendingApplicationCnt ?? 0;
   // 승인 대기 신청이 없으면 상단 알림 대상에서 제외
-  if (applications.length === 0) {
+  if (applicationCnt === 0) {
     // 알림 대상이 아님을 나타내는 빈 값을 반환
     return null;
   }
@@ -68,7 +66,7 @@ const getPendingApplications = async (
   return {
     clubNumb: club.clubNumb,
     clubName: club.clubName,
-    applicationCnt: applications.length,
+    applicationCnt,
   };
 };
 
@@ -171,9 +169,9 @@ export const useMyClubPage = () => {
   const [isLoading, setIsLoading] = useState(true);
 
   /**
-   * 내 모임과 받은 초대를 동시에 새로 조회
+   * 내 모임과 받은 초대 및 승인 대기 건수를 추가 요청 없이 조회
    *
-   * @author HanWon.Jang
+   * @author SeungHyeon.Kang
    * @return 반환값이 없음
    * @throws 모임 또는 초대 목록 조회에 실패하면 발생
    */
@@ -182,8 +180,8 @@ export const useMyClubPage = () => {
     const [clubList, invitationList] = await Promise.all([getMyClubListApi(), getClubInvitationListApi()]);
     // 모임장 권한이 있는 모임만 가입 신청 조회 대상으로 선별
     const ownerClubs = clubList.filter(isOwnerClub);
-    // 모임장인 모임의 가입 신청을 동시에 조회
-    const applicationResults = await Promise.all(ownerClubs.map(getPendingApplications));
+    // 내 모임 응답의 모임장 전용 건수로 추가 HTTP 요청 없이 상단 요약 구성
+    const applicationResults = ownerClubs.map(getPendingApplications);
     // 내 모임 목록을 화면 상태에 반영
     setClubs(clubList);
     // 받은 초대 목록을 화면 상태에 반영

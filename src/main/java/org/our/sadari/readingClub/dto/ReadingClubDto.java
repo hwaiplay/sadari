@@ -1,6 +1,7 @@
 package org.our.sadari.readingClub.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -40,6 +41,7 @@ import org.our.sadari.report.dto.ReportDto;
  * 2026-09-10        HanWon.Jang        채팅 열람과 알림 읽음 동기화
  * 2026-09-11        HanWon.Jang        모임원 본인 여부 추가
  * 2026-10-12        SeungHyeon.Kang        모임 카테고리 일괄 조회 식별자 추가
+ * 2026-11-30        SeungHyeon.Kang    모임장 승인 대기 건수 일괄 조회
  */
 @Schema(description = "독서 모임 API DTO 컨테이너", hidden = true)
 public final class ReadingClubDto {
@@ -280,6 +282,7 @@ public final class ReadingClubDto {
      * 2026-08-15        Hanwon.Jang        현재 독서 기간과 목표 달성 현황 추가
      * 2026-08-29        HanWon.Jang        현재 회차 독후감 현황 추가
      * 2026-09-04        SeungHyeon.Kang    관리자 모집 중지 상태 추가
+     * 2026-11-30        SeungHyeon.Kang    모임장 승인 대기 건수 응답 추가
      */
     @Data
     @Schema(description = "독서 모임 조회 항목")
@@ -326,6 +329,10 @@ public final class ReadingClubDto {
 
         @Schema(description = "로그인 사용자의 모임원 역할")
         private String membRole;
+
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        @Schema(description = "내 모임 목록의 모임장 전용 활성 회원 승인 대기 신청 수", example = "0")
+        private Integer pendingApplicationCnt;
 
         @Schema(description = "로그인 사용자의 가입 신청 상태")
         private String joinStat;

@@ -1030,6 +1030,10 @@
                <include refid="clubViewColumns" />
              , MINE.MEMB_STAT
              , MINE.MEMB_ROLE
+             , CASE WHEN CLUB.OWNR_NUMB = #{userNumb} AND MINE.MEMB_ROLE = #{ownerRole}
+                         THEN COALESCE(PENDING.APPLICATION_CNT, 0)
+                    ELSE NULL
+                END AS PENDING_APPLICATION_CNT
              , CURRENT_ROUND.ROND_NUMB AS CURRENT_ROND_NUMB
              , CURRENT_BOOK.BOOK_TITL AS CURRENT_BOOK_TITL
              , CURRENT_BOOK.BOOK_CVIM AS CURRENT_BOOK_CVIM
@@ -1044,6 +1048,19 @@
           JOIN TM_CLUBXM CLUB
             ON CLUB.CLUB_NUMB = MINE.CLUB_NUMB
            AND CLUB.CLUB_STAT IN (#{clubActive}, #{clubOwnerElection})
+     LEFT JOIN (  SELECT APPLICATION.CLUB_NUMB
+                       , COUNT(*) AS APPLICATION_CNT
+                    FROM TB_CLJOIN APPLICATION
+                    JOIN TM_CLUBXM MANAGED
+                      ON MANAGED.CLUB_NUMB = APPLICATION.CLUB_NUMB
+                     AND MANAGED.OWNR_NUMB = #{userNumb}
+                    JOIN TM_USERXM APPLICANT
+                      ON APPLICANT.USER_NUMB = APPLICATION.USER_NUMB
+                     AND APPLICANT.USER_STAT = #{userActive}
+                   WHERE APPLICATION.JOIN_STAT = #{applicationPending}
+                GROUP BY APPLICATION.CLUB_NUMB
+               ) PENDING
+            ON PENDING.CLUB_NUMB = CLUB.CLUB_NUMB
      LEFT JOIN TM_USERXM OWNER
             ON OWNER.USER_NUMB = CLUB.OWNR_NUMB
              <include refid="clubSeatJoin" />

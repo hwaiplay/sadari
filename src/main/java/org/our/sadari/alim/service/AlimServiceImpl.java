@@ -40,6 +40,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * 2026-09-14        HanWon.Jang        차단과 개인 알림 저장 동시 실행 방지
  * 2026-09-15        HanWon.Jang        개인 알림 내부 발신자 저장
  * 2026-09-19        SeungHyeon.Kang         운영 로그 및 안전한 오류 진단
+ * 2026-11-30        SeungHyeon.Kang    알림 목록 페이지 조회 단순화
  */
 @Service
 @RequiredArgsConstructor
@@ -85,10 +86,10 @@ public class AlimServiceImpl implements AlimService {
         req.setPage(currentPage);
         // PageSize 업무 값을 req DTO에 설정
         req.setPageSize(ALIM_PAGE_SIZE);
-        // StartRow 업무 값을 req DTO에 설정
-        req.setStartRow(((currentPage - 1) * ALIM_PAGE_SIZE) + 1);
+        // 큰 페이지 번호의 정수 곱셈 오버플로 없이 조회 시작 위치 계산
+        req.setPageOffset(((long) currentPage - 1L) * ALIM_PAGE_SIZE);
         // 다음 페이지가 있는지 판단해야 하므로 화면 표시 개수보다 1개 더 조회
-        req.setEndRow(currentPage * ALIM_PAGE_SIZE + 1);
+        req.setPageLimit(ALIM_PAGE_SIZE + 1);
 
         // MyAlimList 데이터를 DB에서 조회
         List<AlimDto.AlimItemDto> searchedList = alimMapper.getMyAlimList(req);
