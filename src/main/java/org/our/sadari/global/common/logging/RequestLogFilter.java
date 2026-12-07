@@ -27,6 +27,7 @@ import org.springframework.web.servlet.HandlerMapping;
  * DATE              AUTHOR             NOTE
  * -----------------------------------------------------------
  * 2026-09-19        SeungHyeon.Kang         최초 생성
+ * 2026-12-07        SeungHyeon.Kang         익명 장애 수집 인계
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
@@ -41,16 +42,21 @@ public class RequestLogFilter extends OncePerRequestFilter {
     private static final Set<String> METHODS = Set.of("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE");
     // 지연 요청 경고 기준 밀리초
     private final long slowRequestMillis;
+    // 원래 요청 결과와 독립적인 익명 장애 전송기
+    private final AegisCollector aegisCollector;
 
     /**
      * API 지연 경고 기준 설정
      *
      * @author SeungHyeon.Kang
      * @param slowRequestMillis 지연 경고 기준 밀리초
+     * @param aegisCollector 제한 큐를 사용하는 장애 수집기
      */
-    public RequestLogFilter(@Value("${app.logging.slow-request-millis:1000}") long slowRequestMillis) {
+    public RequestLogFilter(@Value("${app.logging.slow-request-millis:1000}") long slowRequestMillis
+                          , AegisCollector aegisCollector) {
 
         this.slowRequestMillis = Math.max(1, slowRequestMillis);
+        this.aegisCollector = aegisCollector;
     }
 
     /**
@@ -109,6 +115,31 @@ public class RequestLogFilter extends OncePerRequestFilter {
             try {
                 // HTTP와 업무 응답 코드 및 안전한 예외 정보 기록
                 setCompletionLog(request, response, started, failure);
+                // 요청·원문 예외를 비동기 큐에 넘기지 않는 진단 인계
+                try {
+                    // 원시 URL 대신 MVC가 정한 매핑만 추출
+                    Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+                    // 공통 처리기의 실제 503 원인은 요청 범위에서만 회수
+                    Object handled = request.getAttribute(AegisCollector.HANDLED_FAILURE);
+                    // 안전 JSON 인계 전에 원본 Throwable의 요청 속성 참조 제거
+                    request.removeAttribute(AegisCollector.HANDLED_FAILURE);
+                    // 미처리 예외 우선으로 한 요청의 발생 하나만 선택
+                    Throwable reported = failure;
+                    // 실제로 처리된 원인은 미처리 예외 유형으로 승격하지 않는 계약
+                    if (StringUtil.isEmpty(reported) && handled instanceof Throwable error) {
+                        reported = error;
+                    }
+
+                    // 동일 요청 UUID로 예외와 5xx를 한 번만 인계
+                    aegisCollector.setFailure(requestId, request.getMethod(), pattern instanceof String route ? route : "unmapped"
+                                             , response.getStatus(), reported, !StringUtil.isEmpty(failure));
+                }
+
+                // 선택적 수집 장애가 원래 응답·예외·MDC 복원을 방해하지 않도록 격리
+                catch (RuntimeException error) {
+                    // 진단 실패 원문을 제외한 최소 결과
+                    log.warn("event=aegis_delivery result=collector_failed");
+                }
             }
 
             // 풀 스레드 재사용 시 다른 요청과 식별자가 섞이지 않도록 복원

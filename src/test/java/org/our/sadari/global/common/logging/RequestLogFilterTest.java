@@ -37,12 +37,15 @@ import org.springframework.web.bind.annotation.RestController;
  * DATE              AUTHOR             NOTE
  * -----------------------------------------------------------
  * 2026-09-19        SeungHyeon.Kang         최초 생성
+ * 2026-12-07        SeungHyeon.Kang         장애 수집 의존성 연결
  */
 @ExtendWith(OutputCaptureExtension.class)
 class RequestLogFilterTest {
 
     // 실제 MVC 직렬화와 필터 연결 검증 대상
     private MockMvc mvc;
+    // 요청 한 번의 완료 콜백을 검증할 수집 대역
+    private AegisCollector collector;
 
     /** 테스트용 메시지와 실제 공통 응답 처리기 구성 */
     @BeforeEach
@@ -54,9 +57,11 @@ class RequestLogFilterTest {
         // 공통 응답의 메시지 조회 경로 초기화
         new MessageUtils().setMessageSource(source);
         // Spring MVC의 매핑과 ResponseBodyAdvice 실행까지 검증
+        collector = org.mockito.Mockito.mock(AegisCollector.class);
+        // Spring MVC의 매핑과 ResponseBodyAdvice 실행까지 검증
         mvc = MockMvcBuilders.standaloneSetup(new TestController())
                 .setControllerAdvice(new ResultLogAdvice(), new CommonExceptionHandler(source))
-                .addFilters(new RequestLogFilter(1000)).build();
+                .addFilters(new RequestLogFilter(1000, collector)).build();
     }
 
     /** 다른 테스트로 진단 문맥이 전파되지 않도록 정리 */
@@ -102,7 +107,7 @@ class RequestLogFilterTest {
         // 보안 거절 응답을 보관할 테스트 객체
         MockHttpServletResponse response = new MockHttpServletResponse();
         // 보안 필터가 하위 MVC를 실행하지 않는 거절 상황
-        new RequestLogFilter(1000).doFilter(request, response, (req, res) -> {
+        new RequestLogFilter(1000, org.mockito.Mockito.mock(AegisCollector.class)).doFilter(request, response, (req, res) -> {
             // 보안 경로에서도 응답 식별자와 진단 문맥 연결 확인
             assertThat(MDC.get("requestId")).isEqualTo(response.getHeader("X-Request-ID"));
             // 기존 보안 응답 동작 재현
@@ -118,7 +123,7 @@ class RequestLogFilterTest {
         // 지연 경고 기준보다 오래 걸린 요청 재현
         long started = System.nanoTime() - java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
         // 고정된 시간 차이를 사용해 테스트 실행 속도 의존성 제거
-        ReflectionTestUtils.invokeMethod(new RequestLogFilter(1000), "setCompletionLog",
+        ReflectionTestUtils.invokeMethod(new RequestLogFilter(1000, org.mockito.Mockito.mock(AegisCollector.class)), "setCompletionLog",
                 new MockHttpServletRequest("GET", "/api/slow"), new MockHttpServletResponse(), started, null);
         // 정상 HTTP 응답도 지연 기준 초과 시 경고 기록
         assertThat(output.getOut()).contains("WARN", "slow=true", "status=200");
@@ -128,7 +133,19 @@ class RequestLogFilterTest {
     @Test
     void logsHandledDbFailure(CapturedOutput output) throws Exception {
         // 기존 DB 장애 응답 계약 유지 확인
-        mvc.perform(get("/api/log-database")).andExpect(status().isServiceUnavailable());
+        MvcResult result = mvc.perform(get("/api/log-database")).andExpect(status().isServiceUnavailable()).andReturn();
+        // 실제 처리된 예외와 HTTP 오류가 한 번의 완료 콜백으로 연결되는지 확인
+        org.mockito.ArgumentCaptor<Throwable> failure = org.mockito.ArgumentCaptor.forClass(Throwable.class);
+        // 처리503은 미처리로 승격하지 않는 수집 계약
+        org.mockito.Mockito.verify(collector, org.mockito.Mockito.times(1)).setFailure(
+                org.mockito.Mockito.eq(result.getResponse().getHeader("X-Request-ID")), org.mockito.Mockito.eq("GET"), org.mockito.Mockito.eq("/api/log-database")
+              , org.mockito.Mockito.eq(503), failure.capture(), org.mockito.Mockito.eq(false));
+        // 실제 클래스와 위치가 남아 있는 원인 보존 확인
+        assertThat(failure.getValue()).isInstanceOf(CannotGetJdbcConnectionException.class);
+        // 구조적 스택의 발생 위치 보존 확인
+        assertThat(failure.getValue().getStackTrace()).isNotEmpty();
+        // 완료 시 원본 Throwable의 요청 범위 참조 제거 확인
+        assertThat(result.getRequest().getAttribute(AegisCollector.HANDLED_FAILURE)).isNull();
         // 핸들러와 완료 필터의 역할을 함께 확인
         assertThat(output.getOut()).contains("event=database_failure", "status=503", "CannotGetJdbcConnectionException");
         // SQL과 인증값이 포함될 수 있는 예외 메시지 제외
@@ -143,7 +160,7 @@ class RequestLogFilterTest {
         // 미처리 스트림 실패를 재현할 필터 입력
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/failure");
         // 예외 전파 검증 대상 필터
-        RequestLogFilter filter = new RequestLogFilter(1000);
+        RequestLogFilter filter = new RequestLogFilter(1000, org.mockito.Mockito.mock(AegisCollector.class));
         // 기존 IOException 인스턴스와 예외 의미 보존
         IOException expected = new IOException("private-io-data");
         // 원시 메시지를 기록하지 않으면서 기존 예외 전파
@@ -164,7 +181,7 @@ class RequestLogFilterTest {
         // 정적 리소스 응답 확인 객체
         MockHttpServletResponse response = new MockHttpServletResponse();
         // 정적 파일은 불필요한 요청 로그 생략
-        new RequestLogFilter(1000).doFilter(new MockHttpServletRequest("GET", "/assets/app.js"), response, (req, res) -> {
+        new RequestLogFilter(1000, org.mockito.Mockito.mock(AegisCollector.class)).doFilter(new MockHttpServletRequest("GET", "/assets/app.js"), response, (req, res) -> {
             // 원래 정적 응답 동작 유지
             response.setStatus(200);
         });

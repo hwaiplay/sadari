@@ -1,0 +1,13 @@
+# 익명 진단 전송은 명시적 활성화와 prod 프로필을 모두 요구
+app:
+  aegis:
+    enabled: ${AEGIS_COLLECTOR_ENABLED:false}
+    endpoint: ${AEGIS_COLLECTOR_ENDPOINT:}
+    webhook-key: ${AEGIS_COLLECTOR_WEBHOOK_KEY:}
+    source: ${AEGIS_COLLECTOR_SOURCE:SADARI}
+    service: ${AEGIS_COLLECTOR_SERVICE:sadari-api}
+    environment: ${AEGIS_COLLECTOR_ENVIRONMENT:prod}
+    allowed-routes: ${AEGIS_COLLECTOR_ALLOWED_ROUTES:}
+    queue-capacity: ${AEGIS_COLLECTOR_QUEUE_CAPACITY:32}
+    connect-timeout-millis: ${AEGIS_COLLECTOR_CONNECT_TIMEOUT_MILLIS:1000}
+    request-timeout-millis: ${AEGIS_COLLECTOR_REQUEST_TIMEOUT_MILLIS:2000}

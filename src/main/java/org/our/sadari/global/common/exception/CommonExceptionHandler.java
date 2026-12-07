@@ -3,6 +3,7 @@ package org.our.sadari.global.common.exception;
 import java.sql.SQLException;
 import lombok.extern.slf4j.Slf4j;
 import org.our.sadari.global.common.logging.LogSafe;
+import org.our.sadari.global.common.logging.AegisCollector;
 import java.sql.SQLNonTransientConnectionException;
 import java.sql.SQLRecoverableException;
 import java.sql.SQLTimeoutException;
@@ -38,6 +39,7 @@ import org.springframework.web.multipart.MultipartException;
  * 2026-03-22        SeungHyeon.Kang    최초 생성
  * 2026-08-27        HanWon.Jang         JDBC 장애 판정 범위 제한
  * 2026-09-19        SeungHyeon.Kang         운영 로그 및 안전한 오류 진단
+ * 2026-12-07        SeungHyeon.Kang         처리된 서버 장애 근거 보존
  */
 @Slf4j
 @RestControllerAdvice
@@ -118,6 +120,8 @@ public class CommonExceptionHandler {
          * 모든 DB 장애를 400으로 내려주면 프론트가 "요청값 오류"로 오해하므로, 커넥션 계열 원인은 먼저 분리
          */
         if (isDbConnectionFailure(e)) {
+            // 503으로 변환한 실제 원인을 요청 완료 수집에만 임시 연결
+            AegisCollector.setHandledFailure(e);
             // 연결 장애는 사용자 입력 거절과 구분되는 서버 오류
             log.error("event=database_failure failure={}", LogSafe.getFailure(e));
             // Spring의 DataAccessException 및 하위 데이터베이스 접근 예외를 포착하여 세부 원인(커넥션 오류, 오라클 바이트 초과 등)별로 분기 처리 결과를 반환
@@ -163,6 +167,12 @@ public class CommonExceptionHandler {
         HttpStatus status = ResultEnum.COMMON_DB_CONNECTION_FAILED.equals(resultEnum)
                 ? HttpStatus.SERVICE_UNAVAILABLE
                 : HttpStatus.BAD_REQUEST;
+        // 서버 장애로 변환한 경우에만 원문 없이 실제 원인 인계
+        if (status == HttpStatus.SERVICE_UNAVAILABLE) {
+            // 필터에서 안전 JSON을 만들 때까지의 요청 범위 참조
+            AegisCollector.setHandledFailure(e);
+        }
+
         // MyBatis 실행 중 발생한 시스템 예외를 공통 응답으로 변환 결과를 반환
         return createFailResponse(resultEnum, status);
     }
@@ -191,6 +201,8 @@ public class CommonExceptionHandler {
          * 실제 원인 체인을 확인해 연결 장애이면 503, 그 외 DB 오류이면 기존 공통 요청 오류로 응답
          */
         if (isDbConnectionFailure(e)) {
+            // 503으로 변환한 실제 원인을 요청 완료 수집에만 임시 연결
+            AegisCollector.setHandledFailure(e);
             // MyBatis 또는 트랜잭션 시작 단계에서 DB 커넥션을 얻지 못한 예외를 공통 DB 연결 사용자에게 DB 연결 오류 메시지를 제공
             return createFailResponse(ResultEnum.COMMON_DB_CONNECTION_FAILED, HttpStatus.SERVICE_UNAVAILABLE);
         }
@@ -212,6 +224,8 @@ public class CommonExceptionHandler {
     public ResponseEntity<ResultData> handleRuntimeException(RuntimeException e, Locale locale) {
         // 요청값이 업무에서 허용한 범위와 상태를 만족하는지 구분
         if (isDbConnectionFailure(e)) {
+            // 503으로 변환한 실제 원인을 요청 완료 수집에만 임시 연결
+            AegisCollector.setHandledFailure(e);
             // 공통 응답으로 변환되어 필터까지 전파되지 않는 DB 장애 진단
             log.error("event=database_failure failure={}", LogSafe.getFailure(e));
             // 다른 계층에서 RuntimeException으로 한 번 더 감싸져 올라온 DB 연결 실패를 마지막으로 포착 결과를 반환

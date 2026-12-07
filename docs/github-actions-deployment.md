@@ -308,3 +308,22 @@ Mac mini 자동 배포는 로컬 저장소만 사용합니다. S3 호환 구현�
 배포 전 [초기 테이블 정의](../scripts/db/mysql/01-create.sql)의 알림 원본 채팅 번호 필드를 기존 데이터베이스에 먼저 반영합니다. 기존 알림은 원본 연결이 비어 있어도 조회할 수 있고, 해당 채팅방의 최신 메시지까지 읽으면 함께 읽음 처리합니다. 앱을 이전 버전으로 되돌려도 추가 필드는 유지할 수 있습니다.
 
 표지 대표색 캐시는 사용자 정보와 원본 이미지를 저장하지 않고 검증된 표지 주소와 RGB만 프로세스 메모리에 보관합니다. 재시작 시 초기화되며 실패 결과는 캐시하지 않습니다. 현재 색상 코드는 요청마다 다시 조회합니다. 로컬 프로필은 같은 설정의 기본값을 사용합니다.
+
+## 이지스 익명 장애 수집기 설정
+
+수집기는 기본 비활성이며 명시적 활성화와 `prod` 단독 프로필을 요구합니다. 설정은 공통 `application.yml`에서 아래 환경 변수로 읽습니다. 기존 Actions 워크플로와 Docker Compose에는 이 값의 자동 주입을 추가하지 않았습니다. 실제 활성화·Secret 전달·출처와 라우트 등록·운영 연결은 별도 배포 작업으로 확인해야 합니다. 기본 비활성에서는 키 없이 기존 애플리케이션을 시작할 수 있습니다.
+
+| 환경 변수 | 기본값 | 구분·등록 위치와 용도 |
+| --- | --- | --- |
+| `AEGIS_COLLECTOR_ENABLED` | `false` | Variable, 별도 운영 환경에서만 명시적 활성화 |
+| `AEGIS_COLLECTOR_ENDPOINT` | 빈 값 | Variable, HTTPS의 고정 수신 API 주소 |
+| `AEGIS_COLLECTOR_WEBHOOK_KEY` | 빈 값 | Secret, 보호된 서버 환경 또는 비밀 저장소에서만 주입하는 전용 hex 64자 키 |
+| `AEGIS_COLLECTOR_SOURCE` | `SADARI` | Variable, 수신기에 사전 등록할 출처 |
+| `AEGIS_COLLECTOR_SERVICE` | `sadari-api` | Variable, 수신기에 사전 등록할 서비스 |
+| `AEGIS_COLLECTOR_ENVIRONMENT` | `prod` | Variable, 활성화 시 운영 환경만 허용 |
+| `AEGIS_COLLECTOR_ALLOWED_ROUTES` | 빈 값 | Variable, 쉼표로 구분한 서버 매핑 패턴. 활성화 시 한 개 이상이며 수신기에도 동일 등록 |
+| `AEGIS_COLLECTOR_QUEUE_CAPACITY` | `32` | Variable, 대기 건수 1~256. 진행 중 한 건은 별도 |
+| `AEGIS_COLLECTOR_CONNECT_TIMEOUT_MILLIS` | `1000` | Variable, 연결 제한 1~10000ms |
+| `AEGIS_COLLECTOR_REQUEST_TIMEOUT_MILLIS` | `2000` | Variable, 헤더 수신까지 전체 제한. 연결 제한 이상이며 최대 30000ms |
+
+실제 값은 `.env.example`에 넣지 않습니다. 운영에서는 TLS와 전용 네트워크를 확인하며 loopback HTTP 예외는 격리된 대역 테스트에만 사용합니다. 수집 키와 조회·승인 토큰은 분리합니다. 입력 정보 제한·등록 사전 조건·유실·검증·중단과 복구 절차는 [익명 HTTP 장애 수집기](operations/aegis-collector.md)를 따릅니다.
