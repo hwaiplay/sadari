@@ -355,3 +355,18 @@ CI는 후보 SHA 태그 이미지를 현재 설정 설치 전에 pull하고 로�
 사전 검사는 `bash -n scripts/deploy-app.sh`, `python3 scripts/test-deploy-app.py`, 기본 프로젝트 규칙 검사로 수행합니다. 테스트는 가짜 키·임시 파일·Docker/curl 대역으로 정상, 필수 입력·출처·키·잠금·pull/config 거절, 시작/health 실패, 첫 수동 base 복구와 TERM 중단을 검사합니다. 테스트 통과와 GitHub 원격 CI 실행·실제 운영 재배포는 별도 증거로 구분합니다. 배포/수집의 정보 제한은 [익명 수집기 운영 문서](operations/aegis-collector.md)를 따릅니다.
 
 참고: [Docker env_file](https://docs.docker.com/reference/compose-file/container-spec/#env_file), [GitHub 동시 실행 제어](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+
+## 2026년 12월 8일 실제 CI 배포 기록
+
+소스 커밋 `03288be304c8dca48744f54ecd18e1c984aa971f`를 `master`에 push한 [CI/CD 실행 #49](https://github.com/hwaiplay/sadari/actions/runs/47986045912)가 성공했습니다. 배포 대역 13개 시나리오, 프런트엔드와 `bootWar -x test` 빌드, 검증 WAR 전달, linux/amd64·linux/arm64 이미지 게시와 보호된 운영 배포가 모두 완료됐습니다. `-x test`는 전체 Java 애플리케이션 회귀 테스트를 제외하므로 전체 테스트 통과로 표현하지 않습니다.
+
+| 검증 대상 | 실제 식별값·결과 |
+| --- | --- |
+| 검증 WAR 아티팩트 | ID `16133749487`. 게시 작업이 같은 ID를 내려받고 `digest-mismatch: error` 적용 |
+| WAR 파일 | 122,606,600바이트, SHA-256 `7db078bbaa29038f45b630a44bacb7f9a16e7ce9636a3244b3e05c72b4b13ae4`. ZIP 아티팩트 digest와 구분 |
+| 게시·운영 이미지 | GHCR index digest와 확인한 실행 image ID `sha256:8e2f863d1cdc1cec9dc6d5fdf45f2bc2d817e08bf65dcb36ca398f12eaff3b14` |
+| 실제 실행 | ARM64·위 소스 revision·확인 시 재시작 횟수 0. 실행 WAR는 CI 아티팩트와 동일, 루트 HTTP 본문도 해당 WAR의 정적 index와 동일 |
+
+기존 가변 `eclipse-temurin:17-jre`가 이번 빌드에서 Java 17.0.21.1 패치로 해석됐습니다. 이전 실행본과 JRE/기반 이미지가 달라졌으므로 원문 환경 hash 전체가 같다고 기록하지 않습니다. 이미지 참조와 `JAVA_VERSION`만 정규화한 업무 환경, 포트·마운트·격리 설정과 전용 수집 키·출처·라우트·보호 파일은 보존됐습니다. 운영 데이터/스키마·기존 완료 알림·대상 외 서비스도 유지됐으며 독립 후속 읽기 검사 11개가 통과했습니다. 원격 실행·다운로드 아티팩트 관찰과 새 ARM64 운영 이미지 검증을 각각 확인했습니다.
+
+이지스는 별도 검증 전용 CI가 성공했고 운영 이미지는 그대로 유지했습니다. 무료 폴백·Slack 모드와 유료 AI·승인/외부 실행 비활성을 유지합니다. 새 CI 이미지에서 추가 웹훅/canary·Slack 전송은 수행하지 않았으며 기존 알림을 새 종단 검사로 세지 않습니다. AMD64 실제 실행·전체 사용자 화면·장기 장애 복구와 전체 Java 회귀는 이번 검증 범위가 아닙니다. 초기 수동 배포·복구 기록과 이 새 CI 배포 결과를 구분합니다.
