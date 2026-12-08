@@ -25,7 +25,7 @@ Sadari는 도서 검색, 독서 기록, 목표 관리, 소셜 활동, 알림과 
 | 운영 자동화 | 공통코드 기반 스케줄러 활성화, 실행·실패 로그, 제한된 배치 처리 | 구현 완료 |
 | 계정 비활성화 및 탈퇴 | Kakao 재인증, 계정 비활성화와 예약 영구 탈퇴, 복귀·삭제 정책 분리 | 구현 완료 |
 | 프론트 안정성 | 공통 API 응답 검증, 토큰 재발급 동시 요청 제어, React Query 캐시 | 구현 완료 |
-| 배포 | 멀티 스테이지 Docker, GHCR, EC2 배포와 상태 확인을 포함한 GitHub Actions | 구성 완료 |
+| 배포 | 검증 WAR 재사용, AMD64·ARM64 실행 이미지, GHCR과 Mac mini 배포를 포함한 GitHub Actions | 기존 운영 배포 확인, 빌드 리팩토링 원격 적용 전 |
 
 마이페이지 개선의 `89.5%`는 소스에서 계산한 SQL 왕복 횟수 감소율이다. 개발 DB의 평균 API 응답 시간은 228.044ms에서 107.761ms로 52.75% 감소했으며, 운영 환경의 응답 시간과 처리량은 별도 부하 측정이 필요하다.
 
@@ -56,11 +56,12 @@ Sadari는 도서 검색, 독서 기록, 목표 관리, 소셜 활동, 알림과 
 - [Sadari 정책 문서](../policies/README.md)
 - [마이페이지 독서 요약 조회 성능 개선](../performance/my-page-reading-summary-optimization.md)
 - [GitHub Actions 배포 설정](../github-actions-deployment.md)
+- [Docker 배포 빌드 중복 제거](../performance/docker-deployment-build-optimization.md)
 
 ## 현재 한계
 
 - CI의 빌드 검증 단계는 로컬 DB와 Redis에 의존하는 테스트 환경이 정리되지 않아 `-x test`로 실행한다.
-- 배포 설정은 EC2, 외부 MySQL 8.4 DB, 컨테이너 Redis를 대상으로 준비되어 있으나 저장소만으로 실제 운영 배포 완료 여부를 판단할 수 없다.
+- 배포 대상은 Mac mini이며 기존 운영 배포 성공 기록은 빌드 개선 문서에 연결했다. 이번 WAR 재사용 경로의 원격 실행, 두 플랫폼 실행 검증과 개선 후 배포 시간 측정은 남아 있다.
 - 파일 저장은 Docker 볼륨의 로컬 업로드 경로를 사용하며 AWS S3 저장소 연동은 현재 구현 근거가 없다.
 - 개발 DB의 단일 클라이언트 API 응답 시간은 측정했지만 운영 환경의 평균, P95, P99와 동시 처리량은 측정하지 않았다.
 - `sadari-admin`은 현재 Docker·GitHub Actions 구성이 없고 Context Load 테스트 1건만 확인되므로 사용자 서비스와 별도의 배포·회귀 검증 보강이 필요하다.

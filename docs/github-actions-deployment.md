@@ -1,18 +1,32 @@
 # Mac mini GitHub Actions 운영 배포
 
-이 문서는 2026-09-16 기준 Mac mini 단일 서버 배포 절차를 설명합니다. MySQL과 Redis,
+이 문서는 2026-11-07 기준 Mac mini 단일 서버 배포 절차를 설명합니다. MySQL과 Redis,
 Spring Boot, 영구 파일 저장소는 같은 Mac mini에서 실행하고 외부 접근은 Tailnet으로 제한합니다.
 `master` 브랜치에 애플리케이션 또는 운영 배포 파일을 push하면 다음 순서로 배포됩니다. 문서만 바뀌거나
 개발 데이터베이스 수동 워크플로만 바뀐 push는 운영 CI/CD에서 제외합니다.
 
-1. Java 17과 Node.js 24 환경에서 WAR 빌드를 검증합니다.
-2. AMD64와 ARM64 Docker 이미지를 빌드해 `ghcr.io/<owner>/<repository>`에 커밋 SHA와 `latest` 태그로 올립니다.
+1. Java 17과 Node.js 24 환경에서 프론트엔드를 포함한 WAR를 한 번 빌드합니다. 게시 대상 실행에서는 비어 있지 않은 WAR가 정확히 한 개인지 확인하고 Actions 아티팩트로 전달합니다.
+2. 검증 작업이 반환한 아티팩트 ID로 같은 실행의 WAR를 내려받고 전송 무결성을 검증합니다. `Dockerfile`의 `ci-runtime` 대상으로 AMD64와 ARM64 이미지를 생성해 `ghcr.io/<owner>/<repository>`에 커밋 SHA와 `latest` 태그로 올립니다.
 3. Mac mini 자체 실행기가 공개 운영 변수와 `mac-production` 비밀값으로 배포 파일을 설치합니다.
 4. Mac mini가 새 이미지를 pull하고 기존 MySQL·Redis Docker 네트워크에 애플리케이션을 연결합니다.
 5. `http://127.0.0.1:<APP_PORT>/` 응답을 최대 2분 동안 확인하고 실패하면 직전 이미지로 복구합니다.
 
 공개 운영 값과 애플리케이션 비밀값은 GitHub 저장소의 `mac-production` Environment에서 관리합니다.
 MySQL과 Redis 비밀번호는 Mac mini의 권한이 제한된 파일에만 저장합니다.
+
+## 검증 산출물 재사용
+
+CI는 `verify` 작업에서 만든 WAR를 `publish` 작업에 전달합니다. 내려받은 `sadari.war`만 빌드 컨텍스트에 넣고 `ci-runtime` 대상을 선택하므로 이미지 생성 중에는 npm과 Gradle을 실행하지 않습니다. 이미지에 복사하는 WAR는 두 아키텍처에서 같고 실행용 JRE 베이스 이미지만 각 아키텍처에 맞게 선택합니다.
+
+- Pull Request는 기존 통합 빌드 검증만 수행하며 WAR 업로드, 이미지 게시와 자체 실행기 배포를 수행하지 않습니다.
+- 아티팩트 이름에는 실행 ID와 시도 번호를 포함하고, 후속 작업은 이름 대신 검증 작업이 반환한 ID를 사용합니다. 실패 작업만 재실행해도 현재 시도 번호로 아티팩트 이름을 새로 추측하지 않습니다.
+- WAR 누락·빈 파일·복수 파일, 잘못된 아티팩트 ID, 다운로드 실패 또는 다이제스트 불일치는 이미지 게시 전에 실행을 중단합니다. 보존 기간이 지나 아티팩트를 내려받을 수 없으면 전체 워크플로를 다시 실행해 WAR부터 생성합니다.
+- 압축된 WAR의 중복 압축 비용을 줄이기 위해 아티팩트 압축 수준은 `0`, 보존 기간은 `7`일로 고정합니다. 새 Secret 또는 Variable 등록은 필요하지 않습니다.
+- 이미지 생성 경로에 대상 아키텍처의 실행 명령이 없어 CI의 QEMU 설치 단계를 제거했습니다. 별도 네이티브 라이브러리나 `RUN` 명령을 추가하면 아키텍처별 실행 검증과 에뮬레이션 필요 여부를 다시 확인합니다.
+- 직접 소스로 이미지를 만들 때는 기존처럼 저장소 루트에서 `docker build -t sadari-app:local .`을 실행합니다. 기본 마지막 대상인 `runtime`은 프론트엔드와 백엔드를 빌드하며 `ci-runtime`의 WAR 입력을 요구하지 않습니다.
+- 최초 적용 시 두 이미지 안의 `/app/sadari.war` 해시를 검증 산출물과 대조하고, 각 플랫폼의 Java 17 실행 및 기존 HTTP 헬스 체크를 확인합니다. 이미지 태그, 환경 주입, 업로드 볼륨과 헬스 체크 실패 시 이전 이미지 복구 절차는 동일합니다.
+
+변경 근거와 적용 전 측정값, 미검증 범위는 [Docker 배포 빌드 중복 제거](performance/docker-deployment-build-optimization.md)에 정리했습니다. 이번 리팩토링의 원격 워크플로 실행과 운영 배포는 아직 수행하지 않았습니다.
 
 ## Actions Secrets
 
@@ -311,7 +325,7 @@ Mac mini 자동 배포는 로컬 저장소만 사용합니다. S3 호환 구현�
 
 ## 이지스 익명 장애 수집기 설정
 
-수집기는 기본 비활성이며 명시적 활성화와 `prod` 단독 프로필을 요구합니다. 설정은 공통 `application.yml`에서 아래 환경 변수로 읽습니다. 기존 Actions 워크플로와 Docker Compose에는 이 값의 자동 주입을 추가하지 않았습니다. 실제 활성화·Secret 전달·출처와 라우트 등록·운영 연결은 별도 배포 작업으로 확인해야 합니다. 기본 비활성에서는 키 없이 기존 애플리케이션을 시작할 수 있습니다.
+수집기는 일반 실행에서 기본 비활성이며 활성화 시 `prod` 단독 프로필을 요구합니다. 설정은 공통 `application.yml`에서 아래 환경 변수로 읽습니다. 기본 Compose는 마지막 raw `env_file`로 호스트의 `secrets/aegis-collector.env`를 연결합니다. 일반 환경에서는 optional이지만 운영 CI의 `scripts/deploy-app.sh`는 파일 0600·상위 비밀 디렉터리 0700·활성값·출처·서비스·환경·HTTPS·전용 키 형식·라우트를 필수 검사합니다. 운영 파일이 없거나 비활성이면 현재 앱이나 설정을 변경하기 전에 실패합니다. 수집 키 파일은 CI가 만들거나 덮어쓰거나 아티팩트에 넣지 않습니다. 출처·라우트 등록·실제 전달 검증은 별도 운영 근거가 필요하며 값 자체를 로그에 출력하지 않습니다.
 
 | 환경 변수 | 기본값 | 구분·등록 위치와 용도 |
 | --- | --- | --- |
@@ -327,3 +341,17 @@ Mac mini 자동 배포는 로컬 저장소만 사용합니다. S3 호환 구현�
 | `AEGIS_COLLECTOR_REQUEST_TIMEOUT_MILLIS` | `2000` | Variable, 헤더 수신까지 전체 제한. 연결 제한 이상이며 최대 30000ms |
 
 실제 값은 `.env.example`에 넣지 않습니다. 운영에서는 TLS와 전용 네트워크를 확인하며 loopback HTTP 예외는 격리된 대역 테스트에만 사용합니다. 수집 키와 조회·승인 토큰은 분리합니다. 입력 정보 제한·등록 사전 조건·유실·검증·중단과 복구 절차는 [익명 HTTP 장애 수집기](operations/aegis-collector.md)를 따릅니다.
+
+## 수집 설정을 유지하는 배포와 복구
+
+2026년 12월 8일 배포 파일 보완 기준입니다. 기존 검증 WAR 아티팩트 재사용·`ci-runtime` 이미지 게시 구조를 유지하고 배포만 `scripts/deploy-app.sh DEPLOY_ROOT BUNDLE_DIR IMAGE_REF`로 인계합니다. PR 검증은 이전 실행을 취소하지만 운영 master 배포는 새 push 때문에 진행 중 실행을 취소하지 않습니다. 같은 호스트의 CI/수동 작업은 앱별 `.app-deploy.lock`을 사용합니다. 잔여 잠금은 자동 탈취하지 않고 프로세스와 앱 상태를 먼저 확인합니다.
+
+CI는 후보 SHA 태그 이미지를 현재 설정 설치 전에 pull하고 로컬 immutable ID로 고정합니다. 로컬 `sha256:` ID를 전달하는 검증 작업은 pull하지 않습니다. 수집 클래스와 구성 유효성을 확인한 뒤 `.env`·Compose·앱 비밀·Firebase 네 파일을 제한 권한 `secrets/deployment-backups/app.*`에 보존하고 앱만 `--no-deps --no-build --pull never`로 교체합니다. 인프라 비밀·수집 키·영구 업로드·DB/Redis는 덮어쓰거나 재시작하지 않습니다.
+
+기동·HTTP 확인 실패 또는 INT/TERM 중단이면 네 파일과 직전 컨테이너의 `.Image` 불변 ID로 복구하고 HTTP 200·수집 활성 상태를 재확인한 뒤 실패 종료합니다. 이전 base에 수집 파일이 없던 최초 수동 배포도 보완 raw override를 사용해 수집 설정을 유지합니다. `.Config.Image` 가변 태그만으로 복구하지 않습니다. 복구 실패는 `ROLLBACK FAILED`로 구분합니다. 전체 앱 로그나 비밀 포함 Compose config를 CI에 출력하지 않습니다.
+
+새 기본 Compose 배포에는 과거 수동 이미지 선택 override를 겹치지 않습니다. 이전 override의 별도 이미지 변수가 새 검증 이미지를 덮어쓸 수 있습니다. 비밀 백업은 0700 디렉터리에 보관하고 일반 로그·아티팩트·Git에 복사하지 않습니다. SIGKILL·호스트 장애·DB DDL 복구·자동 백업 정리는 이 진입점으로 보장하지 않습니다.
+
+사전 검사는 `bash -n scripts/deploy-app.sh`, `python3 scripts/test-deploy-app.py`, 기본 프로젝트 규칙 검사로 수행합니다. 테스트는 가짜 키·임시 파일·Docker/curl 대역으로 정상, 필수 입력·출처·키·잠금·pull/config 거절, 시작/health 실패, 첫 수동 base 복구와 TERM 중단을 검사합니다. 테스트 통과와 GitHub 원격 CI 실행·실제 운영 재배포는 별도 증거로 구분합니다. 배포/수집의 정보 제한은 [익명 수집기 운영 문서](operations/aegis-collector.md)를 따릅니다.
+
+참고: [Docker env_file](https://docs.docker.com/reference/compose-file/container-spec/#env_file), [GitHub 동시 실행 제어](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).

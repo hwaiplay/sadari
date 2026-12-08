@@ -10,6 +10,10 @@ services:
       - .env
       - ./secrets/app.env
       - ./secrets/infra.env
+      # 운영 CI에서 별도 필수 검사하는 호스트 전용 수집 비밀
+      - path: ./secrets/aegis-collector.env
+        format: raw
+        required: false
     environment:
       SPRING_PROFILES_ACTIVE: prod
     ports:
