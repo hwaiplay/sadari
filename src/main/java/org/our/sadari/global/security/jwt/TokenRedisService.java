@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
  * 2026-07-13        SeungHyeon.Kang    최초 생성
  * 2026-07-28        SeungHyeon.Kang    Redis Lua 주석 문법 수정
  * 2026-08-11        SeungHyeon.Kang    기기별 세션과 동시 Refresh Token 회전 추가
+ * 2026-12-16        SeungHyeon.Kang    요청 인증 Redis 조회 통합
  */
 @Service
 @RequiredArgsConstructor
@@ -103,6 +104,17 @@ public class TokenRedisService {
     // 현재 세션 삭제 스크립트 객체
     private static final DefaultRedisScript<Long> DEL_LOGIN_SESSION_SCRIPT =
             new DefaultRedisScript<>(DEL_LOGIN_SESSION_LUA, Long.class);
+
+    // Access Token 차단, 세션 소유자와 회원 상태를 한 번에 조회하는 Lua 스크립트
+    private static final String GET_ACCESS_STATE_LUA = """
+            local blacklisted = redis.call('EXISTS', KEYS[1])
+            local owner = redis.call('HGET', KEYS[2], 'userNumb') or ''
+            local status = redis.call('GET', KEYS[3]) or ''
+            return tostring(blacklisted) .. '|' .. owner .. '|' .. status
+            """;
+    // 요청 인증 상태 통합 조회 스크립트 객체
+    private static final DefaultRedisScript<String> GET_ACCESS_STATE_SCRIPT =
+            new DefaultRedisScript<>(GET_ACCESS_STATE_LUA, String.class);
 
     // JWT와 사용자 정보를 저장하는 Redis 연산 객체
     private final StringRedisTemplate redisTemplate;
@@ -215,6 +227,71 @@ public class TokenRedisService {
 
         // 로그인 세션 삭제와 분리된 회원 상태 캐시를 반환
         return redisTemplate.opsForValue().get(getUserStatusKey(userNumb));
+    }
+
+    /**
+     * Access Token 차단 여부와 세션 소유자 및 회원 상태를 한 번의 Redis 명령으로 조회
+     *
+     * @author SeungHyeon.Kang
+     * @param tokenId Access Token 식별자
+     * @param userNumb Access Token 회원 번호
+     * @param sessionId Access Token 세션 식별자
+     * @return 요청 인증에 필요한 Redis 상태
+     */
+    public AccessState getAccessState(String tokenId, Long userNumb, String sessionId) {
+        // 필수 인증값이 없으면 Redis에 접근하지 않고 비활성 세션으로 처리
+        if (StringUtil.isEmpty(tokenId) || StringUtil.isEmpty(userNumb) || StringUtil.isEmpty(sessionId)) {
+            return AccessState.invalid();
+        }
+
+        // 서로 다른 Redis 키의 인증 상태를 서버 내부 Lua 실행 한 번으로 조회
+        String result = redisTemplate.execute(
+                GET_ACCESS_STATE_SCRIPT
+              , List.of(getTokenBlacklistKey(tokenId), getSessionKey(sessionId), getUserStatusKey(userNumb))
+        );
+        // Lua 응답을 요청 회원 번호와 대조한 인증 상태로 변환
+        return parseAccessState(result, userNumb);
+    }
+
+    /**
+     * Redis 통합 조회 응답을 요청 인증 상태로 변환
+     *
+     * @author SeungHyeon.Kang
+     * @param result 구분자로 연결된 Redis 조회 결과
+     * @param userNumb Access Token 회원 번호
+     * @return 검증된 요청 인증 상태
+     */
+    static AccessState parseAccessState(String result, Long userNumb) {
+        // 누락되거나 손상된 Redis 응답으로 인증을 허용하지 않음
+        if (StringUtil.isEmpty(result) || StringUtil.isEmpty(userNumb)) {
+            return AccessState.invalid();
+        }
+
+        // 빈 회원 상태도 보존하여 기존 DB 보정 경로로 전달
+        String[] values = result.split("\\|", -1);
+        if (values.length != 3) {
+            return AccessState.invalid();
+        }
+
+        // 저장된 세션 소유자와 요청 회원이 일치할 때만 활성 세션으로 인정
+        boolean sessionActive = String.valueOf(userNumb).equals(values[1]);
+        String userStat = StringUtil.isEmpty(values[2]) ? null : values[2];
+        return new AccessState("1".equals(values[0]), sessionActive, userStat);
+    }
+
+    /** 요청 인증에 필요한 Redis 상태 */
+    public record AccessState(boolean blacklisted, boolean sessionActive, String userStat) {
+
+        /**
+         * 손상되거나 누락된 조회 결과의 인증 거부 상태 생성
+         *
+         * @author SeungHyeon.Kang
+         * @return 비활성 세션 인증 상태
+         */
+        private static AccessState invalid() {
+            // 조회 실패가 인증 허용으로 전환되지 않도록 비활성 세션을 반환
+            return new AccessState(false, false, null);
+        }
     }
 
     /**

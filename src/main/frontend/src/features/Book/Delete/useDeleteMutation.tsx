@@ -94,6 +94,10 @@ export const useDeleteMutation = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.readingTimerSummary });
     // 삭제한 독후감으로 집계된 도서별 누적 독서시간 페이지가 다시 표시되지 않도록 캐시를 제거
     queryClient.removeQueries({ queryKey: queryKeys.readingTimerBookTimes });
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.bookList,
+      refetchType: "none",
+    });
   };
 
   /**

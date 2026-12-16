@@ -60,6 +60,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 2026-09-13        HanWon.Jang        탈퇴 완료 화면 삭제 예정일 전달
  * 2026-09-17        HanWon.Jang        OAuth 로그인 실패 안내 연결
  * 2026-09-19        SeungHyeon.Kang         리다이렉트 업무 결과 로그 연결
+ * 2026-12-16        SeungHyeon.Kang    초기 인증 Redis 조회 통합
  */
 @RestController
 @RequiredArgsConstructor
@@ -175,19 +176,17 @@ public class AuthLoginController {
             return ResultData.fail(ResultEnum.TOKEN_INVALID);
         }
 
-        // 로그아웃되어 Redis 블랙리스트에 등록된 Access Token(jti 기준)인지 확인
-        if (tokenRedisService.hasAccessTokenBlacklist(jwtProvider.getTokenId(accessToken))) {
-            // "유효하지 않은 토큰이에요.\n다시 로그인 해주세요."
-            return ResultData.fail(ResultEnum.TOKEN_INVALID);
-        }
-
         // 검증된 토큰에서 현재 로그인 사용자 번호를 조회
         Long userNumb = jwtProvider.getUserNumb(accessToken);
         // 토큰에 연결된 현재 기기 세션이 로그아웃되지 않았는지 확인
         String sessionId = jwtProvider.getSessionId(accessToken);
+        // 블랙리스트와 세션 소유권을 한 번의 Redis 왕복으로 확인
+        TokenRedisService.AccessState accessState = tokenRedisService.getAccessState(
+                jwtProvider.getTokenId(accessToken), userNumb, sessionId
+        );
 
-        // 전체 또는 현재 기기 로그아웃으로 세션이 제거된 토큰은 인증에 사용할 수 없음
-        if (!tokenRedisService.isSessionActive(userNumb, sessionId)) {
+        // 로그아웃된 Token 또는 제거된 세션은 인증에 사용할 수 없음
+        if (accessState.blacklisted() || !accessState.sessionActive()) {
             // "유효하지 않은 토큰이에요.\n다시 로그인 해주세요."
             return ResultData.fail(ResultEnum.TOKEN_INVALID);
         }

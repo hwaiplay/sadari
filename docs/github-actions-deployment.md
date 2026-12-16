@@ -83,9 +83,11 @@ S3 접근키는 배포 환경에 전달하지 않습니다.
 | `DEPLOY_ROOT` | `/Users/<username>/sadari` | 자체 실행기가 배포 파일과 영구 업로드를 관리하는 폴더 |
 | `INFRA_NETWORK` | `sadari-mac-infra_default` | MySQL과 Redis가 연결된 외부 Docker 네트워크 |
 | `APP_PORT` | `8080` | Tailscale Serve가 전달할 Mac mini 로컬 애플리케이션 포트 |
-| `DB_CONNECTION_TIMEOUT` | `60000` | DB 커넥션 획득 제한시간(ms) |
+| `DB_CONNECTION_TIMEOUT` | `5000` | DB 포화 시 요청 스레드가 대기할 최대시간(ms) |
 | `DB_MINIMUM_IDLE` | `2` | Hikari 최소 유휴 커넥션 수 |
 | `DB_MAXIMUM_POOL_SIZE` | `10` | Hikari 최대 커넥션 수 |
+| `USER_MENU_CACHE_SECONDS` | `60` | 언어별 사용자 메뉴 트리의 서버 메모리 캐시 시간(초) |
+| `SPA_DOCUMENT_CACHE_SECONDS` | `10` | 공개 SPA 문서의 CDN 공유 캐시 시간(초) |
 | `HTTP_CONNECT_TIMEOUT_MILLIS` | `3000` | 외부 HTTP 서버 연결 제한시간(ms) |
 | `HTTP_READ_TIMEOUT_MILLIS` | `5000` | 외부 HTTP 서버 응답 제한시간(ms) |
 | `GOOGLE_TRANSLATION_LOCK_SECONDS` | `30` | 번역 Redis 잠금 만료 및 최대 대기시간(초) |

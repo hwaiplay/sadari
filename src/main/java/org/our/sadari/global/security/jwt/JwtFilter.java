@@ -32,6 +32,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * 2026-08-13        SeungHyeon.Kang    제한 상태 CSRF·탈퇴 접근 허용
  * 2026-09-03        SeungHyeon.Kang      로컬 간편 로그인 필터 제외
  * 2026-09-19        SeungHyeon.Kang         운영 로그 및 안전한 오류 진단
+ * 2026-12-16        SeungHyeon.Kang    요청 인증 Redis 조회 통합
  */
 @Component
 @RequiredArgsConstructor
@@ -77,14 +78,24 @@ public class JwtFilter extends OncePerRequestFilter {
         String token = extractAccessToken(request);
 
         // Access Token이 존재하고, 서명/만료시간이 유효하며, Redis 블랙리스트(로그아웃된 토큰)에 등록되지 않은 경우 인증 객체를 생성
-        if (!StringUtil.isEmpty(token) && jwtProvider.validateAccessToken(token) && !tokenRedisService.hasAccessTokenBlacklist(jwtProvider.getTokenId(token))) {
+        if (!StringUtil.isEmpty(token) && jwtProvider.validateAccessToken(token)) {
             // 토큰에 기록된 회원 번호를 조회
             Long userNumb = jwtProvider.getUserNumb(token);
             // 토큰에 기록된 기기별 로그인 세션 식별자를 조회
             String sessionId = jwtProvider.getSessionId(token);
+            // 블랙리스트, 세션 소유자와 회원 상태를 한 번의 Redis 왕복으로 조회
+            TokenRedisService.AccessState accessState = tokenRedisService.getAccessState(
+                    jwtProvider.getTokenId(token), userNumb, sessionId
+            );
+
+            // 로그아웃으로 차단된 Access Token은 인증 객체를 만들지 않음
+            if (accessState.blacklisted()) {
+                filterChain.doFilter(request, response);
+                return;
+            }
 
             // 현재 또는 전체 기기 로그아웃으로 제거된 세션이면 인증 객체를 만들지 않음
-            if (!tokenRedisService.isSessionActive(userNumb, sessionId)) {
+            if (!accessState.sessionActive()) {
                 // 사용자와 세션 식별값 없이 인증 제외 원인 기록
                 request.setAttribute(RequestLogFilter.SECURITY_REASON, "inactive_session");
                 // 인증 없이 남은 필터 체인을 수행
@@ -96,7 +107,7 @@ public class JwtFilter extends OncePerRequestFilter {
             // getAuthentication 조회로 후속 처리에 필요한 데이터를 가져옴
             Authentication authentication = jwtProvider.getAuthentication(token);
             // 한 요청에서 동일 Redis 회원 상태를 한 번만 조회
-            String userStat = tokenRedisService.getUserStatus(userNumb);
+            String userStat = accessState.userStat();
 
             // 상태 캐시가 없으면 ACTIVE로 추정하지 않고 DB 계정 원본으로 보정
             if (StringUtil.isEmpty(userStat)) {

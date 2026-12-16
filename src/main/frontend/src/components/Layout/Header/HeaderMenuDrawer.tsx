@@ -10,7 +10,7 @@ import { getPushConfigApi } from "@/features/Push/api/pushApi";
 import ProfileImage from "@/features/User/components/ProfileImage";
 import { useMyProfileQuery } from "@/features/User/hooks/useMyProfileQuery";
 import { clsx } from "clsx";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
@@ -20,6 +20,8 @@ import {
 } from "./Header.css";
 import * as drawerStyles from "../Navigation/Navigation.css";
 import type { UserMenuItem } from "@/features/Menu/api/userMenuApi";
+
+const UNREAD_ALIM_STALE_MILLISECONDS = 30_000;
 
 type HeaderMenuDrawerProps = {
   menuList?: UserMenuItem[];
@@ -143,6 +145,7 @@ function HeaderMenuDrawer({ menuList = [] }: HeaderMenuDrawerProps) {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [expandedMenuNumbs, setExpandedMenuNumbs] = useState<number[]>([]);
   const [unreadAlimCnt, setUnreadAlimCnt] = useState(0);
+  const unreadAlimUpdatedAtRef = useRef(0);
   const navigate = useNavigate();
   // "사용자"
   const profileName = profile?.userNick || message("frontend.common.user");
@@ -191,13 +194,21 @@ function HeaderMenuDrawer({ menuList = [] }: HeaderMenuDrawerProps) {
     setIsDrawerOpen(false);
   };
 
-  const refreshUnreadAlimCnt = useCallback(async () => {
+  const refreshUnreadAlimCnt = useCallback(async (force = false) => {
+
+    if (!force
+      && Date.now() - unreadAlimUpdatedAtRef.current < UNREAD_ALIM_STALE_MILLISECONDS) {
+      return;
+    }
+
+    unreadAlimUpdatedAtRef.current = Date.now();
 
     try {
       const response = await getUnreadAlimCntApi();
       setUnreadAlimCnt(response.data?.unreadCnt ?? 0);
     } catch {
       // 알림 배지는 보조 정보이므로 조회 실패 시 기존 숫자를 유지
+      unreadAlimUpdatedAtRef.current = 0;
     }
   }, []);
 
@@ -244,7 +255,7 @@ function HeaderMenuDrawer({ menuList = [] }: HeaderMenuDrawerProps) {
         event.data?.type === "SADARI_ALIM_RECEIVED"
         || event.data?.type === "SADARI_ALIM_READ"
       ) {
-        void refreshUnreadAlimCnt();
+        void refreshUnreadAlimCnt(true);
       }
     };
 
@@ -269,6 +280,7 @@ function HeaderMenuDrawer({ menuList = [] }: HeaderMenuDrawerProps) {
     const handleUnreadAlimChange = (event: Event) => {
 
       if (isUnreadAlimChangeEvent(event)) {
+        unreadAlimUpdatedAtRef.current = Date.now();
         setUnreadAlimCnt(event.detail);
       }
     };
@@ -310,7 +322,7 @@ function HeaderMenuDrawer({ menuList = [] }: HeaderMenuDrawerProps) {
         // 지연 로드된 SDK로 포그라운드 메시지 수신을 시작
         const unsubscribeForegroundMessages = await subscribeFirebaseMessages(
             response.data,
-            () => void refreshUnreadAlimCnt(),
+            () => void refreshUnreadAlimCnt(true),
           );
 
         if (ignore) {

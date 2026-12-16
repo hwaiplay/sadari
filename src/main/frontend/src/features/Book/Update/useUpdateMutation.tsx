@@ -8,6 +8,7 @@ import { message } from "@/app/messages/message";
 import { getApiErrorMessage } from "@/app/api/resultData";
 import { sweetError } from "@/app/lib/sweetAlert/sweetAlert";
 import { runBlockingOperation } from "@/app/navigation/blockingOperation";
+import { queryKeys } from "@/app/query/queryKeys";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { uptReportApi } from "../api/bookApi";
@@ -47,6 +48,10 @@ export const useUpdateMutation = () => {
       // 상세 화면에서 직접 수정한 경우 기존 상세 조회 캐시를 갱신
       await queryClient.invalidateQueries({
         queryKey: ["detail", response.data],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.bookList,
+        refetchType: "none",
       });
       // 화면 이동에 사용할 수정 응답을 반환
       return response;

@@ -5,6 +5,7 @@ import {
 } from "@/features/Menu/api/userMenuApi";
 
 const USER_MENU_QUERY_KEY = "user-menu";
+const USER_MENU_STALE_MILLISECONDS = 60_000;
 
 type UserMenuQueryKey = readonly [typeof USER_MENU_QUERY_KEY, string];
 
@@ -49,5 +50,6 @@ export const useUserMenuQuery = (menuUrlx: string, enabled = true) => {
     queryKey,
     queryFn: fetchUserMenu,
     enabled,
+    staleTime: USER_MENU_STALE_MILLISECONDS,
   });
 };

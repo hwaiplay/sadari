@@ -64,11 +64,17 @@ const Navigation = ({ isMain }: NavigationProps) => {
    * @return 상태 조회 완료 Promise
    */
   const refreshTimerRunning = useCallback(async (): Promise<void> => {
+
+    // 아직 신선한 공용 요약은 포커스 복귀만으로 다시 조회하지 않음
+    if (!timerSummaryQuery.isStale) {
+      return;
+    }
+
     // 창 포커스 시 공통 Query를 갱신해 타이머 페이지와 최신 서버 상태를 공유
     await refetchTimerSummary();
     // 서버 응답이 다시 계산되도록 일시적 이벤트 덮어쓰기를 해제
     setTimerRunningOverride(null);
-  }, [refetchTimerSummary]);
+  }, [refetchTimerSummary, timerSummaryQuery.isStale]);
 
   useEffect(() => {
     /**

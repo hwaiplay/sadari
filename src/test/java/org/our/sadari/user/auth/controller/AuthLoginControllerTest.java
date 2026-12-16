@@ -46,6 +46,7 @@ import org.springframework.test.util.ReflectionTestUtils;
  * 2026-09-13        HanWon.Jang    탈퇴 완료 화면 삭제 예정일 검증
  * 2026-09-17        HanWon.Jang    OAuth 로그인 실패 이동 검증
  * 2026-09-19        SeungHyeon.Kang    콜백 업무 결과 로그 전달 검증
+ * 2026-12-16        SeungHyeon.Kang    초기 인증 Redis 통합 조회 검증
  */
 @ExtendWith(MockitoExtension.class)
 class AuthLoginControllerTest {
@@ -99,7 +100,8 @@ class AuthLoginControllerTest {
         when(jwtProvider.getTokenId("valid-access")).thenReturn("token-id");
         when(jwtProvider.getUserNumb("valid-access")).thenReturn(31L);
         when(jwtProvider.getSessionId("valid-access")).thenReturn("session-id");
-        when(tokenRedisService.isSessionActive(31L, "session-id")).thenReturn(true);
+        when(tokenRedisService.getAccessState("token-id", 31L, "session-id"))
+                .thenReturn(new TokenRedisService.AccessState(false, true, "ACTIVE"));
         AuthStateDto authState = new AuthStateDto();
         authState.setUserStat("ACTIVE");
         authState.setOnbdYsno("Y");
@@ -110,6 +112,7 @@ class AuthLoginControllerTest {
 
         assertEquals(200, result.getCode());
         assertEquals(authState, result.getData());
+        verify(tokenRedisService).getAccessState("token-id", 31L, "session-id");
         verify(tokenRedisService).uptUserStatus(31L, "ACTIVE");
     }
 

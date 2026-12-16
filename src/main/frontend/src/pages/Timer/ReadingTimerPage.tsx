@@ -1295,6 +1295,10 @@ export default function ReadingTimerPage() {
 
         // 완료된 독서 시간이 잔디에 즉시 반영되도록 갱신 번호를 변경
         if (targetStatus === "COMPLETED") {
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.bookList,
+            refetchType: "none",
+          });
           // 세션별 목표시간이 다음 독서에 자동으로 재사용되지 않도록 초기화
           setTargetSeconds(undefined);
           // 잔디 컴포넌트가 기존 조회 API를 다시 실행하도록 완료 횟수를 증가시킴

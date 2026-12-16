@@ -22,6 +22,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
  * -----------------------------------------------------------
  * 2026-09-16        HanWon.Jang        최초 생성
  * 2026-10-13        SeungHyeon.Kang    해시 정적 자원 장기 Cache 검증
+ * 2026-12-16        SeungHyeon.Kang    SPA 문서 단기 CDN Cache 검증
  */
 class SpaControllerTest {
 
@@ -37,7 +38,7 @@ class SpaControllerTest {
     void setUp() {
         // 다른 애플리케이션 의존성 없이 화면 전달 Controller만 등록
         mockMvc = MockMvcBuilders.standaloneSetup(new SpaController())
-                .addFilters(new SpaDocumentCacheFilter())
+                .addFilters(new SpaDocumentCacheFilter(10))
                 .build();
     }
 
@@ -53,7 +54,7 @@ class SpaControllerTest {
         mockMvc.perform(get("/reading-clubs/1"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
-                        "no-store, no-cache, max-age=0, must-revalidate"))
+                        "public, max-age=0, s-maxage=10, must-revalidate"))
                 .andExpect(forwardedUrl("/index.html"));
     }
 
@@ -69,8 +70,22 @@ class SpaControllerTest {
         mockMvc.perform(get("/"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
-                        "no-store, no-cache, max-age=0, must-revalidate"))
+                        "public, max-age=0, s-maxage=10, must-revalidate"))
                 .andExpect(forwardedUrl("/index.html"));
+    }
+
+    /**
+     * API 경로는 SPA 공유 Cache 정책에 포함하지 않음
+     *
+     * @author SeungHyeon.Kang
+     * @throws Exception MVC 요청 처리 중 오류가 발생할 때 전달
+     */
+    @Test
+    void apiPathUsesNoStore() throws Exception {
+        mockMvc.perform(get("/api/not-found"))
+                .andExpect(status().isNotFound())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL,
+                        "no-store, no-cache, max-age=0, must-revalidate"));
     }
 
     /**

@@ -1,5 +1,6 @@
 package org.our.sadari.global.security.jwt;
 
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -7,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -15,6 +17,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.our.sadari.user.mapper.UserMapper;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /**
@@ -43,6 +47,11 @@ class JwtFilterTest {
     // JWT 필터 단위 테스트 대상
     @InjectMocks
     private JwtFilter jwtFilter;
+
+    @AfterEach
+    void clearSecurityContext() {
+        SecurityContextHolder.clearContext();
+    }
 
     /** 정지 회원이 허용된 상태 변경 요청을 위해 CSRF Token을 조회할 수 있음 */
     @Test
@@ -94,5 +103,30 @@ class JwtFilterTest {
         verify(filterChain).doFilter(request, response);
         // 거부된 토큰으로 Redis 세션이나 사용자 상태를 조회하지 않는지 확인
         verifyNoInteractions(tokenRedisService, userMapper);
+    }
+
+    /** 정상 Access Token 인증은 Redis 통합 조회 한 번으로 Security Context를 구성 */
+    @Test
+    void validAccessUsesRedisState() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/report/list");
+        request.setCookies(new Cookie("accessToken", "access-token"));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        FilterChain filterChain = org.mockito.Mockito.mock(FilterChain.class);
+        Authentication authentication = org.mockito.Mockito.mock(Authentication.class);
+
+        when(jwtProvider.validateAccessToken("access-token")).thenReturn(true);
+        when(jwtProvider.getTokenId("access-token")).thenReturn("token-id");
+        when(jwtProvider.getUserNumb("access-token")).thenReturn(31L);
+        when(jwtProvider.getSessionId("access-token")).thenReturn("session-id");
+        when(jwtProvider.getAuthentication("access-token")).thenReturn(authentication);
+        when(tokenRedisService.getAccessState("token-id", 31L, "session-id"))
+                .thenReturn(new TokenRedisService.AccessState(false, true, "ACTIVE"));
+
+        jwtFilter.doFilterInternal(request, response, filterChain);
+
+        verify(tokenRedisService).getAccessState("token-id", 31L, "session-id");
+        verify(filterChain).doFilter(request, response);
+        assertSame(authentication, SecurityContextHolder.getContext().getAuthentication());
+        verifyNoInteractions(userMapper);
     }
 }

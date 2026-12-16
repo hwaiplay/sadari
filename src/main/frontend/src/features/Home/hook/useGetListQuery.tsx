@@ -1,5 +1,8 @@
 import { getListApi } from "@/features/Book/api/bookApi";
+import { queryKeys } from "@/app/query/queryKeys";
 import { useInfiniteQuery } from "@tanstack/react-query";
+
+const HOME_BOOK_LIST_STALE_MILLISECONDS = 30_000;
 
 type GetListQueryParams = {
   bookKeyword: string;
@@ -17,7 +20,7 @@ export const useGetListQuery = (params: GetListQueryParams) => {
 
   // 같은 검색어와 정렬 조건의 페이지를 하나의 무한 조회 캐시로 관리
   return useInfiniteQuery({
-    queryKey: ["list", params.bookKeyword, params.sortType],
+    queryKey: [...queryKeys.bookList, params.bookKeyword, params.sortType],
     /**
      * 서버가 제한한 홈 독후감 한 페이지를 조회
      *
@@ -42,6 +45,7 @@ export const useGetListQuery = (params: GetListQueryParams) => {
       // 서버가 다음 페이지 존재를 확인한 경우에만 다음 번호를 반환
       return lastPage.data?.hasNext ? lastPage.data.page + 1 : undefined;
     },
+    staleTime: HOME_BOOK_LIST_STALE_MILLISECONDS,
     retry: false,
   });
 };

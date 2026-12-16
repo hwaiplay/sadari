@@ -10,6 +10,7 @@ import {
 import { message } from "@/app/messages/message";
 import { runBlockingOperation } from "@/app/navigation/blockingOperation";
 import { queryClient } from "@/app/query/queryClient";
+import { queryKeys } from "@/app/query/queryKeys";
 import { setReportApi } from "@/features/Book/api/bookApi";
 import { REPORT_STATUS_READ } from "@/features/Book/constants/reportForm";
 import {
@@ -919,6 +920,10 @@ export function useSearchBookPage() {
       const persistTimerReport = async (): Promise<number> => {
         // 기존 독후감 등록 API로 읽는 중 독후감과 도서 정보를 함께 저장
         const reportResponse = await setReportApi(reportData);
+        await queryClient.invalidateQueries({
+          queryKey: queryKeys.bookList,
+          refetchType: "none",
+        });
         const timerSummaryOptions = getTimerSummaryOptions();
         // 등록 전 캐시가 타이머 복귀 화면에 남지 않도록 공용 요약을 만료 처리
         await queryClient.invalidateQueries({

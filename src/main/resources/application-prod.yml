@@ -6,8 +6,8 @@ spring:
     password: ${DB_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
     hikari:
-      # 운영 DB 장애 시 요청 스레드가 오래 묶이지 않도록 커넥션 획득 대기시간을 1분으로 제한
-      connection-timeout: ${DB_CONNECTION_TIMEOUT:60000}
+      # DB 포화 시 요청 스레드가 장시간 대기하지 않도록 빠르게 실패
+      connection-timeout: ${DB_CONNECTION_TIMEOUT:5000}
       maximum-pool-size: ${DB_MAXIMUM_POOL_SIZE:10}
       minimum-idle: ${DB_MINIMUM_IDLE:2}
   application:
@@ -125,6 +125,9 @@ jwt:
   refresh-rotation-grace-in-seconds: ${JWT_REFRESH_ROTATION_GRACE_SECONDS:10}
 
 app:
+  cache:
+    user-menu-seconds: ${USER_MENU_CACHE_SECONDS:60}
+    spa-document-seconds: ${SPA_DOCUMENT_CACHE_SECONDS:10}
   logging:
     # API 처리 지연 경고 기준 밀리초
     slow-request-millis: ${APP_LOG_SLOW_REQUEST_MILLIS:1000}

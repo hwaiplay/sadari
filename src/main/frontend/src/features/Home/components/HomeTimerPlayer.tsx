@@ -246,6 +246,10 @@ export function HomeTimerPlayer() {
         if (targetStatus === "COMPLETED") {
           // 최신 완료 세션을 첫 페이지부터 다시 조회하도록 도서별 누적 캐시를 제거
           void queryClient.resetQueries({ queryKey: queryKeys.readingTimerBookTimes });
+          void queryClient.invalidateQueries({
+            queryKey: queryKeys.bookList,
+            refetchType: "none",
+          });
         }
       }
     } catch (error) {

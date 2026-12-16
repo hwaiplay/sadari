@@ -5,12 +5,15 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import lombok.RequiredArgsConstructor;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import org.our.sadari.global.common.result.ResultData;
 import org.our.sadari.global.common.result.ResultEnum;
+import org.our.sadari.global.common.util.LocaleUtil;
 import org.our.sadari.global.common.util.StringUtil;
 import org.our.sadari.menu.dto.UserMenuDto;
 import org.our.sadari.menu.mapper.UserMenuMapper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,9 +27,9 @@ import org.springframework.transaction.annotation.Transactional;
  * -----------------------------------------------------------
  * 2026-07-27        SeungHyeon.Kang    최초 생성
  * 2026-08-10        SeungHyeon.Kang    사용자 메뉴 트리 조회 추가
+ * 2026-12-16        SeungHyeon.Kang    언어별 노출 메뉴 트리 단기 캐시
  */
 @Service
-@RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class UserMenuServiceImpl implements UserMenuService {
 
@@ -38,6 +41,24 @@ public class UserMenuServiceImpl implements UserMenuService {
 
     /** 사용자 메뉴 데이터 접근 객체 */
     private final UserMenuMapper userMenuMapper;
+    /** 언어별 노출 메뉴 트리 캐시 */
+    private final Map<String, VisibleMenuCache> visibleMenuCache = new ConcurrentHashMap<>();
+    /** 노출 메뉴 트리 캐시 유효시간 */
+    private final long visibleMenuCacheNanos;
+
+    /**
+     * 사용자 메뉴 조회 서비스의 데이터 접근 객체와 캐시 유효시간 구성
+     *
+     * @author SeungHyeon.Kang
+     * @param userMenuMapper 사용자 메뉴 데이터 접근 객체
+     * @param visibleMenuCacheSeconds 노출 메뉴 트리 캐시 유효시간 초
+     */
+    public UserMenuServiceImpl(UserMenuMapper userMenuMapper
+                             , @Value("${app.cache.user-menu-seconds:60}") long visibleMenuCacheSeconds) {
+        // 사용자 메뉴 조회와 언어별 단기 캐시 설정을 보관
+        this.userMenuMapper = userMenuMapper;
+        this.visibleMenuCacheNanos = TimeUnit.SECONDS.toNanos(Math.max(0, visibleMenuCacheSeconds));
+    }
 
     /**
      * 현재 URL 메뉴와 사용자 햄버거 메뉴 트리를 조회
@@ -56,10 +77,8 @@ public class UserMenuServiceImpl implements UserMenuService {
 
         // 현재 경로와 가장 구체적으로 일치하는 사용 중 메뉴를 조회
         UserMenuDto.UserMenuItemDto currentMenu = userMenuMapper.getCurrentUserMenu(menuUrlx);
-        // 노출 가능한 부모에서 이어지는 사용자 메뉴를 평면 목록으로 조회
-        List<UserMenuDto.UserMenuItemDto> visibleMenuList = userMenuMapper.getVisibleUserMenuList();
-        // 평면 목록을 부모 메뉴의 하위 목록에 연결한 트리로 변환
-        List<UserMenuDto.UserMenuItemDto> menuTree = getMenuTree(visibleMenuList);
+        // 자주 반복되는 노출 메뉴 트리는 현재 요청 언어의 단기 캐시를 재사용
+        List<UserMenuDto.UserMenuItemDto> menuTree = getVisibleMenuTree();
 
         // 현재 메뉴와 사용자 메뉴 트리를 담을 응답 객체를 생성
         UserMenuDto.UserMenuResDto response = new UserMenuDto.UserMenuResDto();
@@ -69,6 +88,43 @@ public class UserMenuServiceImpl implements UserMenuService {
         response.setMenuList(menuTree);
         // 사용자 메뉴 조회 성공 응답을 반환
         return ResultData.success(response);
+    }
+
+    /**
+     * 현재 요청 언어의 노출 메뉴 트리를 단기 캐시에서 조회
+     *
+     * @author SeungHyeon.Kang
+     * @return 정렬된 노출 메뉴 트리
+     */
+    private List<UserMenuDto.UserMenuItemDto> getVisibleMenuTree() {
+        // 캐시를 비활성화한 환경에서는 기존 DB 조회 경로를 그대로 사용
+        if (visibleMenuCacheNanos <= 0) {
+            return getMenuTree(userMenuMapper.getVisibleUserMenuList());
+        }
+
+        // 영문과 기본 언어의 메뉴명을 서로 다른 캐시 항목으로 관리
+        String languageKey = LocaleUtil.getEnglishYsno();
+        long now = System.nanoTime();
+        VisibleMenuCache cached = visibleMenuCache.get(languageKey);
+        if (cached != null && now < cached.expiresAtNanos()) {
+            return cached.menuTree();
+        }
+
+        // 같은 언어의 동시 만료 요청은 한 번의 DB 조회 결과를 공유
+        return visibleMenuCache.compute(languageKey, (key, current) -> {
+            long refreshedAt = System.nanoTime();
+            if (current != null && refreshedAt < current.expiresAtNanos()) {
+                return current;
+            }
+
+            List<UserMenuDto.UserMenuItemDto> menuTree =
+                    getMenuTree(userMenuMapper.getVisibleUserMenuList());
+            return new VisibleMenuCache(menuTree, refreshedAt + visibleMenuCacheNanos);
+        }).menuTree();
+    }
+
+    /** 언어별 노출 메뉴 트리와 만료 시각 */
+    private record VisibleMenuCache(List<UserMenuDto.UserMenuItemDto> menuTree, long expiresAtNanos) {
     }
 
     /**

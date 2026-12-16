@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -46,7 +47,7 @@ class UserMenuServiceImplTest {
     @BeforeEach
     void setUp() {
         // 사용자 메뉴 서비스 단위 테스트 대상을 담을 객체를 생성
-        userMenuService = new UserMenuServiceImpl(userMenuMapper);
+        userMenuService = new UserMenuServiceImpl(userMenuMapper, 60);
     }
 
     /**
@@ -117,6 +118,18 @@ class UserMenuServiceImplTest {
         assertNull(data.getCurrentMenu());
         // 필요한 값으로 불변 객체를 생성
         assertEquals(List.of(), data.getMenuList());
+    }
+
+    /** 같은 언어의 화면 이동에서는 노출 메뉴 트리 DB 조회 결과를 재사용 */
+    @Test
+    void reusesVisibleMenuCache() {
+        when(userMenuMapper.getCurrentUserMenu(anyString())).thenReturn(null);
+        when(userMenuMapper.getVisibleUserMenuList()).thenReturn(List.of());
+
+        userMenuService.getUserMenu("/home");
+        userMenuService.getUserMenu("/settings");
+
+        verify(userMenuMapper, times(1)).getVisibleUserMenuList();
     }
 
     /**
