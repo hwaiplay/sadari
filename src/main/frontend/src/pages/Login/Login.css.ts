@@ -1,6 +1,19 @@
 import { keyframes, style } from "@vanilla-extract/css";
 import { vars } from "@/app/styles/tokens.css";
 
+// 다섯 권씩 나눈 원본 구간 중 가운데 구간만 표지 간격이 19px 더 좁음
+const coverStrip = {
+  content: '""',
+  width: "100%",
+  aspectRatio: "102 / var(--strip-height, 902)",
+  backgroundImage: "url(/img/login-bg-books.png)",
+  backgroundSize: "100% auto",
+  backgroundPosition: "center var(--strip-position, top)",
+  backgroundRepeat: "no-repeat",
+  // 반복 경계에서도 원본 표지 간격을 유지
+  marginBottom: "calc(100% * 38 / 102)",
+} as const;
+
 const rollUp = keyframes({
   from: {
     transform: "translate3d(0, 0, 0)",
@@ -53,13 +66,20 @@ const background_img_track = style({
   display: "flex",
   flexDirection: "column",
   width: "100%",
+  // 가장 짧은 구간에서도 첫 표지 하단과 다음 묶음 상단 사이에 화면 높이를 확보
+  minWidth: "calc(100svh * 102 / (883 + 38 - 150))",
+  position: "relative",
+  left: "50%",
+  translate: "-50% 0",
   willChange: "transform",
+  "::before": coverStrip,
+  "::after": coverStrip,
 });
 
 export const background_img_track_up = style([
   background_img_track,
   {
-    animation: `${rollUp} 55s linear infinite`,
+    animation: `${rollUp} 18.4s linear infinite`,
 
     "@media": {
       "(prefers-reduced-motion: reduce)": {
@@ -72,9 +92,13 @@ export const background_img_track_up = style([
 export const background_img_track_down = style([
   background_img_track,
   {
+    vars: {
+      "--strip-position": "center",
+      "--strip-height": "883",
+    },
     transform: "translate3d(0, -12.5%, 0)",
-    animation: `${rollDown} 55s linear infinite`,
-    animationDelay: "-41.25s",
+    animation: `${rollDown} 18.4s linear infinite`,
+    animationDelay: "-13.8s",
 
     "@media": {
       "(prefers-reduced-motion: reduce)": {
@@ -87,17 +111,11 @@ export const background_img_track_down = style([
 export const background_img_track_up_delayed = style([
   background_img_track_up,
   {
+    vars: { "--strip-position": "bottom" },
     transform: "translate3d(0, -25%, 0)",
-    animationDelay: "-27.5s",
+    animationDelay: "-9.2s",
   },
 ]);
-
-export const background_img = style({
-  display: "block",
-  width: "100%",
-  height: "auto",
-  flexShrink: 0,
-});
 
 export const background_img_overlay = style({
   position: "absolute",

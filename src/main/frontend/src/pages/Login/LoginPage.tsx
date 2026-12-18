@@ -1,7 +1,7 @@
 import { message } from "@/app/messages/message";
 import { Link } from "react-router-dom";
 import {
-    background, background_img,
+    background,
     background_img_column,
     background_img_container,
     background_img_overlay,
@@ -27,28 +27,20 @@ const LoginPage = () => {
   return (
     /* 서비스 로고와 소셜 로그인 영역 */
     <main className={loginContainer}>
-      <div className={background}>
-          <div className={background_img_overlay}></div>
-          <div className={background_img_container}>
-              <div className={background_img_column}>
-                  <div className={background_img_track_up}>
-                      <img src={"/img/login-bg-books.png"} className={background_img} alt="" />
-                      <img src={"/img/login-bg-books.png"} className={background_img} alt="" />
-                  </div>
-              </div>
-              <div className={background_img_column}>
-                  <div className={background_img_track_down}>
-                      <img src={"/img/login-bg-books.png"} className={background_img} alt="" />
-                      <img src={"/img/login-bg-books.png"} className={background_img} alt="" />
-                  </div>
-              </div>
-              <div className={background_img_column}>
-                  <div className={background_img_track_up_delayed}>
-                      <img src={"/img/login-bg-books.png"} className={background_img} alt="" />
-                      <img src={"/img/login-bg-books.png"} className={background_img} alt="" />
-                  </div>
-              </div>
+      {/* 서로 다른 책 표지가 교차하는 로그인 배경 영역 */}
+      <div className={background} aria-hidden="true">
+        <div className={background_img_overlay} />
+        <div className={background_img_container}>
+          <div className={background_img_column}>
+            <div className={background_img_track_up} />
           </div>
+          <div className={background_img_column}>
+            <div className={background_img_track_down} />
+          </div>
+          <div className={background_img_column}>
+            <div className={background_img_track_up_delayed} />
+          </div>
+        </div>
       </div>
       <div className={content}>
         <img
