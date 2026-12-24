@@ -163,7 +163,6 @@ export const useClubDetailPage = () => {
    * 모임 가입 방식에 맞는 가입 동작을 시작
    *
    * @author HanWon.Jang
-   * @return 반환값이 없음
    */
   const handleJoinAction = (): void => {
     // 승인제 모임은 질문 답변을 먼저 작성하도록 가입 신청 모달을 엶
@@ -181,7 +180,6 @@ export const useClubDetailPage = () => {
    * 승인제 모임 가입 신청 모달을 닫음
    *
    * @author HanWon.Jang
-   * @return 반환값이 없음
    */
   const handleJoinModalClose = (): void => {
     // 작성 중인 답변은 유지하고 가입 신청 모달만 닫음

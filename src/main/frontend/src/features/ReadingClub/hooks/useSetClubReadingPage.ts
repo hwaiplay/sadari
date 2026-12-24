@@ -198,7 +198,6 @@ export function useSetClubReadingPage() {
    * @author Hanwon.Jang
    * @param nextStartDate 선택한 목표 독서 시작일
    * @param nextEndDate 선택한 목표 독서 종료일
-   * @return 반환값이 없음
    */
   function handleRangeChange(nextStartDate: string, nextEndDate: string): void {
 
@@ -210,7 +209,6 @@ export function useSetClubReadingPage() {
    * 모임 도서 검색 결과에서 읽을 책을 다시 선택하도록 이동
    *
    * @author Hanwon.Jang
-   * @return 반환값이 없음
    */
   function handleBookChange(): void {
 
@@ -237,7 +235,6 @@ export function useSetClubReadingPage() {
    * 입력 중인 모임 독서 등록 또는 수정을 취소하고 모임 상세로 돌아감
    *
    * @author Hanwon.Jang
-   * @return 반환값이 없음
    */
   function handleCancel(): void {
 

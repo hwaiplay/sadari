@@ -313,7 +313,6 @@ export function useSetClubPage(mode: SetClubPageMode = "create") {
    *
    * @author Hanwon.Jang
    * @param event 폼 제출 이벤트
-   * @return 반환값이 없음
    */
   const submitForm = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     // 브라우저 기본 제출을 막음
