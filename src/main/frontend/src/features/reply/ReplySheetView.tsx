@@ -690,6 +690,7 @@ const ReplySheetView = ({
             />
             <ActionButton
               className={styles.commentSubmitButton}
+              variant="secondary"
               type="submit"
               disabled={controller.isSubmitDisabled}
             >
